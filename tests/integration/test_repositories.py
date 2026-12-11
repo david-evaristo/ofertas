@@ -63,8 +63,10 @@ def make_offer(
     *,
     name: str = "Feijao carioca 1kg",
     external_id: str | None = "100",
+    ean: str | None = None,
     brand: str | None = "Broto Legal",
     unit: str = "un",
+    image_url: str | None = None,
     current_price: Decimal = Decimal("8.79"),
     previous_price: Decimal | None = Decimal("9.49"),
     category_name: str = "Feijao",
@@ -85,12 +87,12 @@ def make_offer(
         store_region_key=store_region_key,
         external_id=external_id,
         sku_id=f"sku-{external_id}" if external_id else None,
-        ean=None,
+        ean=ean,
         name=name,
         description=None,
         brand=brand,
         unit=unit,
-        image_url=None,
+        image_url=image_url,
         category_name=category_name,
         category_slug=category_slug,
         dedup_key=dedup_key,
@@ -510,3 +512,189 @@ def test_list_categories_with_offer_counts(
 def test_get_product_returns_none_for_unknown_id(conn: sqlite3.Connection) -> None:
     """Return None instead of raising for a missing product."""
     assert ProductRepository(conn).get_product(999) is None
+
+
+def test_list_product_comparisons_matches_ean_across_supermarkets(
+    conn: sqlite3.Connection, supermarket_id: int, store_id: int
+) -> None:
+    """Group active offers by EAN, deduplicate multi-store offers, and compute savings."""
+    jau_id = SupermarketRepository(conn).upsert(
+        slug="jauserve",
+        name="Jau Serve",
+        website="https://www.jauserve.com.br",
+        city="Sao Carlos",
+    )
+    StoreRepository(conn).upsert(
+        supermarket_id=jau_id,
+        region_key="13560-190",
+        name="Jau Serve Centro",
+        city="Sao Carlos",
+    )
+    StoreRepository(conn).upsert(
+        supermarket_id=jau_id,
+        region_key="13560-462",
+        name="Jau Serve Av Sao Carlos",
+        city="Sao Carlos",
+    )
+
+    products = ProductRepository(conn)
+    # Matched product: Savegnago is cheaper and has brand metadata
+    sav_mayo = products.upsert_offer(
+        make_offer(
+            name="Maionese Hellmanns Light 500g",
+            external_id="sav-1",
+            ean="7894000050720",
+            brand="HELLMANNS",
+            image_url="https://example.com/mayo.jpg",
+            current_price=Decimal("10.90"),
+            previous_price=Decimal("13.99"),
+        )
+    )
+    # Jau Serve has two stores for the same product; cheapest (12.99) should win
+    products.upsert_offer(
+        make_offer(
+            name="Maionese Light Hellmanns Pote 500g",
+            external_id="jau-1",
+            ean="7894000050720",
+            brand=None,
+            category_name="Promocoes e Ofertas",
+            category_slug="promocoes-e-ofertas",
+            current_price=Decimal("13.50"),
+            previous_price=None,
+            supermarket_slug="jauserve",
+            store_region_key="13560-190",
+        )
+    )
+    products.upsert_offer(
+        make_offer(
+            name="Maionese Light Hellmanns Pote 500g",
+            external_id="jau-1",
+            ean="7894000050720",
+            brand=None,
+            category_name="Promocoes e Ofertas",
+            category_slug="promocoes-e-ofertas",
+            current_price=Decimal("12.99"),
+            previous_price=None,
+            supermarket_slug="jauserve",
+            store_region_key="13560-462",
+        )
+    )
+
+    # Second matched product with larger absolute savings
+    products.upsert_offer(
+        make_offer(
+            name="Cafe Pilao 500g",
+            external_id="sav-2",
+            ean="7896089011357",
+            brand="PILAO",
+            current_price=Decimal("19.90"),
+            previous_price=None,
+        )
+    )
+    products.upsert_offer(
+        make_offer(
+            name="Cafe Tradicional Pilao 500g",
+            external_id="jau-2",
+            ean="7896089011357",
+            brand=None,
+            current_price=Decimal("24.90"),
+            previous_price=None,
+            supermarket_slug="jauserve",
+            store_region_key="13560-190",
+        )
+    )
+
+    # Single-supermarket product (must be excluded when min_supermarkets=2)
+    products.upsert_offer(
+        make_offer(
+            name="Biscoito Unico",
+            external_id="sav-3",
+            ean="7891000100103",
+            current_price=Decimal("4.99"),
+            previous_price=None,
+        )
+    )
+
+    # Inactive offer in second supermarket (must not create a match)
+    sav_inactive = products.upsert_offer(
+        make_offer(
+            name="Produto Inativo",
+            external_id="sav-4",
+            ean="7891000053508",
+            current_price=Decimal("5.00"),
+            previous_price=None,
+        )
+    )
+    jau_inactive = products.upsert_offer(
+        make_offer(
+            name="Produto Inativo",
+            external_id="jau-4",
+            ean="7891000053508",
+            brand=None,
+            current_price=Decimal("7.00"),
+            previous_price=None,
+            supermarket_slug="jauserve",
+            store_region_key="13560-190",
+        )
+    )
+    conn.execute("UPDATE offers SET is_active = 0 WHERE id = ?", (jau_inactive.offer_id,))
+
+    page = products.list_product_comparisons()
+    assert page.total == 2
+    # Cafe has ~20.08% savings vs Mayo ~16.09%
+    assert [item.ean for item in page.items] == ["7896089011357", "7894000050720"]
+
+    mayo = page.items[1]
+    assert mayo.brand == "HELLMANNS"
+    assert mayo.image_url == "https://example.com/mayo.jpg"
+    assert mayo.supermarket_count == 2
+    assert mayo.min_price == Decimal("10.90")
+    assert mayo.max_price == Decimal("12.99")
+    assert mayo.savings_amount == Decimal("2.09")
+    assert mayo.savings_pct == Decimal("16.09")
+    assert mayo.best_supermarket_slug == "savegnago"
+    assert [o.supermarket_slug for o in mayo.offers] == ["savegnago", "jauserve"]
+    assert [o.current_price for o in mayo.offers] == [Decimal("10.90"), Decimal("12.99")]
+
+    # Search by term that only exists in one supermarket's name still returns both offers
+    pote_page = products.list_product_comparisons(q="Pote")
+    assert pote_page.total == 1
+    assert pote_page.items[0].supermarket_count == 2
+
+    # Search by brand that only exists in Savegnago still returns both offers
+    brand_page = products.list_product_comparisons(q="HELLMANNS")
+    assert brand_page.total == 1
+    assert brand_page.items[0].supermarket_count == 2
+
+    # Single-supermarket threshold includes exclusive items
+    all_page = products.list_product_comparisons(min_supermarkets=1, sort="min_price_asc")
+    assert all_page.total == 4
+    assert all_page.items[0].ean == "7891000100103"
+
+    # compare_product works for matched and unmatched products
+    by_product = products.compare_product(sav_mayo.product_id)
+    assert by_product is not None
+    assert by_product.supermarket_count == 2
+    assert by_product.min_price == Decimal("10.90")
+
+    unmatched = products.compare_product(sav_inactive.product_id)
+    assert unmatched is not None
+    assert unmatched.supermarket_count == 1
+    assert unmatched.savings_amount == Decimal("0.00")
+
+    no_ean = products.upsert_offer(
+        make_offer(
+            name="Laranja Pera 1kg",
+            external_id="sav-5",
+            ean=None,
+            current_price=Decimal("3.99"),
+            previous_price=None,
+        )
+    )
+    no_ean_comp = products.compare_product(no_ean.product_id)
+    assert no_ean_comp is not None
+    assert no_ean_comp.ean is None
+    assert no_ean_comp.supermarket_count == 1
+    assert no_ean_comp.best_supermarket_slug == "savegnago"
+
+    assert products.compare_product(999999) is None

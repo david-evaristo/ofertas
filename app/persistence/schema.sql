@@ -52,6 +52,9 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_products_supermarket_external_id
 
 CREATE INDEX IF NOT EXISTS idx_products_name ON products (name);
 CREATE INDEX IF NOT EXISTS idx_products_category_id ON products (category_id);
+CREATE INDEX IF NOT EXISTS idx_products_ean
+    ON products (ean)
+    WHERE ean IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS offers (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

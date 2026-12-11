@@ -16,6 +16,8 @@ _BLOCK_TAG = re.compile(r"(?i)<\s*(br|/p|/li|/h[1-6]|/div)\s*/?>")
 _TAG = re.compile(r"<[^>]+>")
 _WHITESPACE = re.compile(r"\s+")
 _NON_ALNUM = re.compile(r"[^a-z0-9]+")
+_NON_DIGIT = re.compile(r"\D+")
+_VALID_GTIN_LENGTHS = frozenset({8, 12, 13, 14})
 
 
 def clean_html(text: str | None) -> str | None:
@@ -38,6 +40,35 @@ def _normalize_key_part(value: str | None) -> str:
     decomposed = unicodedata.normalize("NFKD", value)
     ascii_text = decomposed.encode("ascii", "ignore").decode("ascii").lower()
     return _NON_ALNUM.sub("-", ascii_text).strip("-")
+
+
+def normalize_ean(value: str | None) -> str | None:
+    """Validate and normalize a GTIN/EAN barcode, returning None when invalid.
+
+    Accepts GTIN-8, UPC-12, EAN-13, and GTIN-14 codes with valid check digits,
+    rejects all-zero placeholders and in-store variable-weight EAN-13 prefixes
+    starting with ``2``, and pads UPC-12 codes to 13 digits.
+    """
+    if not value:
+        return None
+
+    digits = _NON_DIGIT.sub("", value)
+    if len(digits) not in _VALID_GTIN_LENGTHS or set(digits) == {"0"}:
+        return None
+    if len(digits) == 13 and digits.startswith("2"):
+        return None
+
+    total = sum(
+        int(ch) * (3 if index % 2 == 0 else 1)
+        for index, ch in enumerate(reversed(digits[:-1]))
+    )
+    expected_check = (10 - (total % 10)) % 10
+    if int(digits[-1]) != expected_check:
+        return None
+
+    if len(digits) == 12:
+        return f"0{digits}"
+    return digits
 
 
 def make_dedup_key(name: str, brand: str | None = None, unit: str | None = None) -> str:
@@ -110,7 +141,7 @@ def normalize_offer(raw: RawOffer) -> OfferIn:
         store_region_key=raw.store_region_key,
         external_id=raw.external_id,
         sku_id=raw.sku_id,
-        ean=raw.ean,
+        ean=normalize_ean(raw.ean),
         name=name,
         description=description,
         brand=clean_html(raw.brand),
