@@ -4,7 +4,7 @@ import asyncio
 import logging
 import random
 from typing import ClassVar
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, parse_qsl, urlencode, urljoin, urlparse, urlunparse
 
 from playwright.async_api import BrowserContext, Page, Response, async_playwright
 
@@ -17,18 +17,77 @@ from app.domain.schemas import RawOffer
 logger = logging.getLogger(__name__)
 
 
+def build_page_url(url: str, page_number: int) -> str:
+    """Return `url` with `page=<page_number>`, preserving existing query params."""
+    parsed = urlparse(url)
+    query_pairs = [
+        (key, value)
+        for key, value in parse_qsl(parsed.query, keep_blank_values=True)
+        if key != "page"
+    ]
+    query_pairs.append(("page", str(page_number)))
+    return urlunparse(parsed._replace(query=urlencode(query_pairs)))
+
+
+def extract_cluster_urls(
+    hrefs: list[str],
+    *,
+    base_url: str,
+    policy: RobotsPolicy,
+) -> list[str]:
+    """Normalize, validate, and deduplicate cluster listing URLs from raw hrefs."""
+    normalized_base = f"{base_url.rstrip('/')}/"
+    expected_host = urlparse(base_url).netloc
+    urls: list[str] = []
+    seen: set[str] = set()
+
+    for raw_href in hrefs:
+        href = raw_href.strip()
+        if not href or href.startswith("#"):
+            continue
+        candidate = urljoin(normalized_base, href)
+        parsed = urlparse(candidate)
+        if parsed.scheme not in {"http", "https"} or parsed.netloc != expected_host:
+            logger.debug("Skipping external or non-HTTP cluster link: %s", candidate)
+            continue
+        if "productClusterIds" not in parsed.query:
+            continue
+        if candidate in seen:
+            continue
+        if not policy.can_fetch(candidate):
+            logger.warning("Skipping cluster URL disallowed by robots.txt: %s", candidate)
+            continue
+        seen.add(candidate)
+        urls.append(candidate)
+
+    return urls
+
+
 @registry.register("savegnago")
 class SavegnagoCollector(SupermarketCollector):
     """Collect Savegnago offers by reading the GraphQL responses the site emits."""
 
     slug = "savegnago"
 
-    OFFER_PATHS: ClassVar[tuple[str, ...]] = (
-        "/promocoes",
+    SHOWCASE_PATH: ClassVar[str] = "/promocoes"
+    LISTING_PATHS: ClassVar[tuple[str, ...]] = (
         "/ofertas-da-semana",
         "/descontos-save-ganhe",
         "/ofertas-exclusivas-online",
     )
+    OFFER_PATHS: ClassVar[tuple[str, ...]] = (
+        SHOWCASE_PATH,
+        *LISTING_PATHS,
+    )
+    PRODUCTS_OPERATION_NAMES: ClassVar[tuple[str, ...]] = (
+        "Products",
+        "productSearchV3",
+    )
+    EXTRACT_CLUSTER_LINKS_SCRIPT: ClassVar[str] = """
+    () => Array.from(document.querySelectorAll('a[href*="productClusterIds"]'))
+        .map((anchor) => anchor.getAttribute('href') || '')
+        .filter((href) => href.length > 0)
+    """
     SCROLL_STEPS: ClassVar[int] = 8
     SCROLL_DELTA_PX: ClassVar[int] = 2500
 
@@ -88,7 +147,7 @@ class SavegnagoCollector(SupermarketCollector):
     async def _collect_pages(
         self, page: Page, policy: RobotsPolicy
     ) -> list[RawOffer]:
-        """Visit every allowed offer page and merge the intercepted products."""
+        """Visit the showcase and paginate all allowed offer listings."""
         collected: dict[str, RawOffer] = {}
         failures: list[Exception] = []
         tasks: set[asyncio.Task[None]] = set()
@@ -106,34 +165,25 @@ class SavegnagoCollector(SupermarketCollector):
 
         page.on("response", on_response)
         try:
-            total = len(self.OFFER_PATHS)
-            for index, path in enumerate(self.OFFER_PATHS, start=1):
-                url = f"{self.base_url}{path}"
-                self.ensure_same_site(url)
-                policy.ensure_allowed(url)
-                logger.info("Visiting offer page %d/%d: %s", index, total, url)
-                try:
-                    await page.goto(
-                        url,
-                        wait_until="domcontentloaded",
-                        timeout=self.settings.scraper_timeout_ms,
-                    )
-                except Exception as exc:  # noqa: BLE001 - try the remaining pages
-                    logger.warning("Failed to load %s: %s", url, exc)
-                    failures.append(exc)
-                    continue
+            discovered_clusters = await self._visit_showcase(
+                page, policy, collected, tasks, failures
+            )
+            listing_urls = self._build_listing_queue(discovered_clusters)
+            total_listings = len(listing_urls)
+
+            for index, listing_url in enumerate(listing_urls, start=1):
                 logger.info(
-                    "Loaded offer page %d/%d; unique offers so far: %d",
+                    "Paginating listing %d/%d: %s",
                     index,
-                    total,
-                    len(collected),
+                    total_listings,
+                    listing_url,
                 )
-                await self._scroll(page)
+                await self._paginate_listing(
+                    page, listing_url, policy, collected, tasks, failures
+                )
         finally:
             page.remove_listener("response", on_response)
-
-        while tasks:
-            await asyncio.gather(*list(tasks), return_exceptions=True)
+            await self._drain_tasks(tasks)
 
         if not collected and failures:
             raise CollectorError(
@@ -141,11 +191,142 @@ class SavegnagoCollector(SupermarketCollector):
             ) from failures[0]
 
         logger.info(
-            "Finished Savegnago navigation: %d unique offers from %d pages",
+            "Finished Savegnago navigation: %d unique offers collected",
             len(collected),
-            len(self.OFFER_PATHS),
         )
         return list(collected.values())
+
+    def _build_listing_queue(self, discovered_clusters: list[str]) -> list[str]:
+        """Return deduplicated listing URLs preserving fixed routes then clusters."""
+        queue: list[str] = []
+        seen: set[str] = set()
+        for url in [f"{self.base_url}{path}" for path in self.LISTING_PATHS] + discovered_clusters:
+            if url not in seen:
+                seen.add(url)
+                queue.append(url)
+        return queue
+
+    async def _visit_showcase(
+        self,
+        page: Page,
+        policy: RobotsPolicy,
+        collected: dict[str, RawOffer],
+        tasks: set[asyncio.Task[None]],
+        failures: list[Exception],
+    ) -> list[str]:
+        """Visit `/promocoes`, capture carousel products, and extract cluster URLs."""
+        showcase_url = f"{self.base_url}{self.SHOWCASE_PATH}"
+        self.ensure_same_site(showcase_url)
+        if not policy.can_fetch(showcase_url):
+            logger.warning("Skipping showcase disallowed by robots.txt: %s", showcase_url)
+            return []
+
+        logger.info("Visiting showcase page: %s", showcase_url)
+        try:
+            await page.goto(
+                showcase_url,
+                wait_until="domcontentloaded",
+                timeout=self.settings.scraper_timeout_ms,
+            )
+        except Exception as exc:  # noqa: BLE001 - continue with fixed listings
+            logger.warning("Failed to load showcase %s: %s", showcase_url, exc)
+            failures.append(exc)
+            return []
+
+        await self._scroll(page)
+        await self._drain_tasks(tasks)
+        logger.info(
+            "Loaded showcase %s; unique offers so far: %d",
+            showcase_url,
+            len(collected),
+        )
+
+        try:
+            raw_hrefs = await page.evaluate(self.EXTRACT_CLUSTER_LINKS_SCRIPT)
+        except Exception as exc:  # noqa: BLE001 - cluster discovery is best-effort
+            logger.warning("Failed to extract cluster links from %s: %s", showcase_url, exc)
+            return []
+
+        if not isinstance(raw_hrefs, list):
+            return []
+
+        cluster_urls = extract_cluster_urls(
+            [str(href) for href in raw_hrefs],
+            base_url=self.base_url,
+            policy=policy,
+        )
+        logger.info(
+            "Discovered %d allowed cluster URLs from %s",
+            len(cluster_urls),
+            showcase_url,
+        )
+        return cluster_urls
+
+    async def _paginate_listing(
+        self,
+        page: Page,
+        listing_url: str,
+        policy: RobotsPolicy,
+        collected: dict[str, RawOffer],
+        tasks: set[asyncio.Task[None]],
+        failures: list[Exception],
+    ) -> None:
+        """Paginate a single offer listing until new products stop or max pages is reached."""
+        max_pages = self.settings.savegnago_max_pages
+        for page_number in range(1, max_pages + 1):
+            page_url = (
+                listing_url
+                if page_number == 1
+                else build_page_url(listing_url, page_number)
+            )
+            self.ensure_same_site(page_url)
+            if not policy.can_fetch(page_url):
+                logger.warning("Skipping page disallowed by robots.txt: %s", page_url)
+                break
+
+            before_count = len(collected)
+            try:
+                await page.goto(
+                    page_url,
+                    wait_until="domcontentloaded",
+                    timeout=self.settings.scraper_timeout_ms,
+                )
+            except Exception as exc:  # noqa: BLE001 - stop this listing, keep others
+                logger.warning("Failed to load %s: %s", page_url, exc)
+                if page_number == 1:
+                    failures.append(exc)
+                break
+
+            await self._scroll(page)
+            await self._drain_tasks(tasks)
+
+            new_items = len(collected) - before_count
+            logger.info(
+                "Listing %s page %d/%d: +%d new offers (total %d)",
+                listing_url,
+                page_number,
+                max_pages,
+                new_items,
+                len(collected),
+            )
+            if new_items == 0:
+                logger.info("No new offers on %s; stopping pagination", page_url)
+                break
+
+            if page_number < max_pages:
+                await asyncio.sleep(self._random_delay())
+
+    async def _drain_tasks(self, tasks: set[asyncio.Task[None]]) -> None:
+        """Wait for all pending GraphQL response parsing tasks to finish."""
+        while tasks:
+            await asyncio.gather(*list(tasks), return_exceptions=True)
+
+    def _random_delay(self) -> float:
+        """Return a randomized polite delay within the configured bounds."""
+        return random.uniform(
+            self.settings.scraper_min_delay_seconds,
+            self.settings.scraper_max_delay_seconds,
+        )
 
     async def _handle_response(
         self,
@@ -180,10 +361,7 @@ class SavegnagoCollector(SupermarketCollector):
         """Scroll the page to trigger lazy loading of additional products."""
         for step in range(1, self.SCROLL_STEPS + 1):
             await page.mouse.wheel(0, self.SCROLL_DELTA_PX)
-            delay = random.uniform(
-                self.settings.scraper_min_delay_seconds,
-                self.settings.scraper_max_delay_seconds,
-            )
+            delay = self._random_delay()
             logger.debug(
                 "Scrolled step %d/%d; waiting %.2fs",
                 step,
@@ -193,7 +371,9 @@ class SavegnagoCollector(SupermarketCollector):
             await asyncio.sleep(delay)
 
     def _is_products_response(self, url: str) -> bool:
-        """Return whether a response URL is a VTEX `Products` GraphQL request."""
-        if urlparse(url).netloc != urlparse(self.base_url).netloc:
+        """Return whether a response URL is a supported VTEX product GraphQL request."""
+        parsed = urlparse(url)
+        if parsed.netloc != urlparse(self.base_url).netloc:
             return False
-        return "operationName=Products" in url
+        operations = parse_qs(parsed.query).get("operationName", [])
+        return any(op in self.PRODUCTS_OPERATION_NAMES for op in operations)
