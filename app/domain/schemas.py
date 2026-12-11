@@ -184,6 +184,19 @@ class OfferOut(BaseModel):
     collected_at: datetime
 
 
+class ProductDetailOut(ProductOut):
+    """Product details with its recent price history."""
+
+    price_history: list[PriceHistoryOut] = Field(default_factory=list)
+
+
+class HealthOut(BaseModel):
+    """Health check response with database connectivity status."""
+
+    status: str
+    database: str
+
+
 class PaginatedResponse[T](BaseModel):
     """Generic paginated response envelope."""
 
