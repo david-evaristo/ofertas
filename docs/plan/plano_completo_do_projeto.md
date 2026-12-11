@@ -164,20 +164,20 @@ Todos os endpoints de listagem retornam `PaginatedResponse[T]` (`items`, `total`
 
 * **Etapa 1 — Fundação (Concluída):**
   * `pyproject.toml`, `app/config.py`, `app/logging_config.py`, `app/domain/exceptions.py`, `app/domain/schemas.py`, `app/persistence/schema.sql`, `app/persistence/database.py` e `tests/unit/test_schema.py`.
-* **Etapa 2 — Processamento e Normalização:**
+* **Etapa 2 — Processamento e Normalização (Concluída):**
   * `app/processing/prices.py`: conversão segura para `Decimal` e cálculo de percentual de desconto.
   * `app/processing/categories.py`: extração da categoria da árvore VTEX e normalização de slug.
   * `app/processing/normalizer.py`: limpeza de HTML, geração de `dedup_key` (SHA-1) e `content_hash` (SHA-256).
   * **Validação:** `tests/unit/test_prices.py` e `tests/unit/test_normalizer.py`.
-* **Etapa 3 — Persistência (Repositórios):**
+* **Etapa 3 — Persistência (Repositórios) (Concluída):**
   * `app/persistence/repositories.py`: upserts transacionais, gestão de histórico de preços, desativação de ofertas expiradas e consultas paginadas com filtros dinâmicos.
   * **Validação:** `tests/integration/test_repositories.py`.
-* **Etapa 4 — API REST (FastAPI):**
+* **Etapa 4 — API REST (FastAPI) (Concluída):**
   * `app/api/main.py`, `app/api/deps.py` e routers (`supermarkets`, `categories`, `products`, `offers`).
   * **Validação:** `tests/integration/test_api.py` com `TestClient` / `httpx`.
-* **Etapa 5 — Coletor do Savegnago (Parser + Playwright):**
+* **Etapa 5 — Coletor do Savegnago (Parser + Playwright) (Concluída):**
   * `app/collectors/base.py`, `app/collectors/registry.py`, `app/collectors/savegnago/parser.py` e `app/collectors/savegnago/collector.py`.
   * **Validação:** `tests/unit/test_savegnago_parser.py` usando fixture real (`tests/fixtures/savegnago_products.json`), sem chamadas externas de rede.
-* **Etapa 6 — Orquestração, CLI e Testes Fim-a-Fim:**
+* **Etapa 6 — Orquestração, CLI e Testes Fim-a-Fim (Concluída):**
   * `app/services/ingestion.py` e `app/cli.py` (`init-db`, `collect savegnago`, `status`).
   * **Validação:** `tests/integration/test_ingestion.py` validando execução completa e idempotência.

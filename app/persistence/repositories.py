@@ -4,7 +4,7 @@ import json
 import sqlite3
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Literal
 
@@ -23,6 +23,9 @@ from app.domain.schemas import (
 )
 
 OfferSort = Literal["discount_desc", "price_asc"]
+ScrapeRunStatus = Literal["running", "success", "partial", "failed"]
+
+_SCRAPE_RUN_STATUSES = frozenset({"running", "success", "partial", "failed"})
 
 _DEFAULT_LIMIT = 20
 _DEFAULT_MAX_LIMIT = 100
@@ -86,6 +89,20 @@ _OFFER_BASE_FROM = """
     LEFT JOIN categories c ON c.id = p.category_id
 """
 
+_SCRAPE_RUN_SELECT = """
+    SELECT
+        r.id,
+        s.slug AS supermarket_slug,
+        r.store_id,
+        r.started_at,
+        r.finished_at,
+        r.status,
+        r.items_found,
+        r.items_new,
+        r.items_updated,
+        r.error
+    """
+
 _OFFER_SELECT = """
     SELECT
         o.id,
@@ -120,6 +137,27 @@ class OfferUpsertResult:
     product_created: bool
     offer_created: bool
     price_recorded: bool
+
+
+@dataclass(frozen=True)
+class ScrapeRunRecord:
+    """Audit record describing one collector execution."""
+
+    id: int
+    supermarket_slug: str
+    store_id: int | None
+    started_at: str
+    finished_at: str | None
+    status: ScrapeRunStatus
+    items_found: int
+    items_new: int
+    items_updated: int
+    error: str | None
+
+
+def _now_iso() -> str:
+    """Return the current UTC time formatted like the schema defaults."""
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _isoformat(value: datetime | None) -> str | None:
@@ -851,3 +889,94 @@ class OfferRepository:
                 "o.discount_pct DESC, o.current_price ASC, o.id ASC"
             )
         raise ValueError(f"Unsupported offer sort: {sort!r}")
+
+
+class ScrapeRunRepository:
+    """Record collector executions and their ingestion metrics."""
+
+    def __init__(self, conn: sqlite3.Connection) -> None:
+        """Store the SQLite connection used by every operation."""
+        self._conn = conn
+
+    def start(self, supermarket_id: int, store_id: int | None = None) -> int:
+        """Insert a running scrape run and return its id."""
+        row = self._conn.execute(
+            """
+            INSERT INTO scrape_runs (supermarket_id, store_id, started_at, status)
+            VALUES (?, ?, ?, 'running')
+            RETURNING id
+            """,
+            (supermarket_id, store_id, _now_iso()),
+        ).fetchone()
+        return int(row["id"])
+
+    def finish(
+        self,
+        run_id: int,
+        *,
+        status: ScrapeRunStatus,
+        items_found: int = 0,
+        items_new: int = 0,
+        items_updated: int = 0,
+        error: str | None = None,
+    ) -> None:
+        """Close a scrape run with its final status and item counters."""
+        if status not in _SCRAPE_RUN_STATUSES:
+            raise ValueError(f"Unsupported scrape run status: {status!r}")
+
+        self._conn.execute(
+            """
+            UPDATE scrape_runs
+            SET finished_at = ?,
+                status = ?,
+                items_found = ?,
+                items_new = ?,
+                items_updated = ?,
+                error = ?
+            WHERE id = ?
+            """,
+            (_now_iso(), status, items_found, items_new, items_updated, error, run_id),
+        )
+
+    def get(self, run_id: int) -> ScrapeRunRecord | None:
+        """Return one scrape run by id, or None when it does not exist."""
+        row = self._conn.execute(
+            f"""
+            {_SCRAPE_RUN_SELECT}
+            FROM scrape_runs r
+            JOIN supermarkets s ON s.id = r.supermarket_id
+            WHERE r.id = ?
+            """,
+            (run_id,),
+        ).fetchone()
+        return None if row is None else _scrape_run_from_row(row)
+
+    def list_recent(self, limit: int = 10) -> list[ScrapeRunRecord]:
+        """Return the most recently started scrape runs."""
+        rows = self._conn.execute(
+            f"""
+            {_SCRAPE_RUN_SELECT}
+            FROM scrape_runs r
+            JOIN supermarkets s ON s.id = r.supermarket_id
+            ORDER BY r.started_at DESC, r.id DESC
+            LIMIT ?
+            """,
+            (_limit(limit),),
+        ).fetchall()
+        return [_scrape_run_from_row(row) for row in rows]
+
+
+def _scrape_run_from_row(row: sqlite3.Row) -> ScrapeRunRecord:
+    """Convert a joined scrape run row into a `ScrapeRunRecord`."""
+    return ScrapeRunRecord(
+        id=row["id"],
+        supermarket_slug=row["supermarket_slug"],
+        store_id=row["store_id"],
+        started_at=row["started_at"],
+        finished_at=row["finished_at"],
+        status=row["status"],
+        items_found=row["items_found"],
+        items_new=row["items_new"],
+        items_updated=row["items_updated"],
+        error=row["error"],
+    )
