@@ -9,3 +9,5 @@ recon_out/
 .env
 /.idea/
 /.openidea/
+frontend/node_modules/
+frontend/dist/
