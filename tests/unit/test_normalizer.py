@@ -1,3 +1,5 @@
+"""Unit tests for HTML cleanup, hashing, category extraction, and offer normalization."""
+
 from datetime import UTC, datetime
 from decimal import Decimal
 
@@ -17,14 +19,20 @@ VALID_UNTIL = datetime(2027, 12, 11, 16, 46, 43, tzinfo=UTC)
 
 
 def test_clean_html_removes_tags_and_entities() -> None:
-    assert clean_html("<p>Olá <strong>Mundo</strong></p>") == "Olá Mundo"
-    assert clean_html("<ul><li>Praticidade</li><li>Qualidade</li></ul>") == "Praticidade Qualidade"
-    assert clean_html("Feijão &amp; arroz<br>tipo 1") == "Feijão & arroz tipo 1"
+    """Strip tags, decode entities, and collapse whitespace to a single space."""
+    assert clean_html("<p>Hello <strong>World</strong></p>") == "Hello World"
+    assert clean_html("<ul><li>Convenience</li><li>Quality</li></ul>") == "Convenience Quality"
+    assert clean_html("Beans &amp; rice<br>type 1") == "Beans & rice type 1"
     assert clean_html(None) is None
     assert clean_html("<p>   </p>") is None
 
 
 def test_dedup_key_is_stable_across_case_accents_and_spacing() -> None:
+    """Ignore case, accents, and spacing so the same product keeps one identity.
+
+    The accented input is intentional: it verifies that deduplication is
+    accent-insensitive.
+    """
     first = make_dedup_key("Feijão Carioca 1kg", "Broto Legal", "un")
     second = make_dedup_key("  FEIJAO   Carioca 1kg ", "BROTO LEGAL", "UN")
 
@@ -33,24 +41,26 @@ def test_dedup_key_is_stable_across_case_accents_and_spacing() -> None:
 
 
 def test_dedup_key_changes_with_brand() -> None:
-    assert make_dedup_key("Feijão", "Marca A", "un") != make_dedup_key("Feijão", "Marca B", "un")
+    """Produce a different deduplication key when the brand changes."""
+    assert make_dedup_key("Beans", "Brand A", "un") != make_dedup_key("Beans", "Brand B", "un")
 
 
 def test_content_hash_changes_only_with_relevant_content() -> None:
+    """Hash only price, validity, and campaign data, regardless of campaign order."""
     base = dict(
         current_price=Decimal("8.79"),
         previous_price=Decimal("9.49"),
         valid_until=VALID_UNTIL,
-        campaign_tags=["Ofertas da Semana", "Ofertas Nosso Cartão"],
+        campaign_tags=["Weekly Deals", "Loyalty Deals"],
     )
 
     assert make_content_hash(**base) == make_content_hash(**base)  # type: ignore[arg-type]
-    # ordem das campanhas não importa, mas o conjunto importa
+    # Campaign order does not matter, but the set of campaigns does
     assert make_content_hash(**base) == make_content_hash(  # type: ignore[arg-type]
-        **{**base, "campaign_tags": ["Ofertas Nosso Cartão", "Ofertas da Semana"]}
+        **{**base, "campaign_tags": ["Loyalty Deals", "Weekly Deals"]}
     )
     assert make_content_hash(**base) != make_content_hash(  # type: ignore[arg-type]
-        **{**base, "campaign_tags": ["Ofertas da Semana"]}
+        **{**base, "campaign_tags": ["Weekly Deals"]}
     )
     assert make_content_hash(**base) != make_content_hash(  # type: ignore[arg-type]
         **{**base, "current_price": Decimal("8.49")}
@@ -58,29 +68,36 @@ def test_content_hash_changes_only_with_relevant_content() -> None:
 
 
 def test_category_from_vtex_tree() -> None:
+    """Select the leaf of the deepest category path, independent of path order."""
     paths = [
-        "/Mercearia/Grãos E Cereais/Feijão/",
-        "/Mercearia/Grãos E Cereais/",
-        "/Mercearia/",
+        "/Grocery/Grains And Cereals/Beans/",
+        "/Grocery/Grains And Cereals/",
+        "/Grocery/",
     ]
 
-    assert extract_category_name(paths) == "Feijão"
-    assert category_from_paths(paths) == ("Feijão", "feijao")
-    assert category_from_paths(list(reversed(paths))) == ("Feijão", "feijao")
+    assert extract_category_name(paths) == "Beans"
+    assert category_from_paths(paths) == ("Beans", "beans")
+    assert category_from_paths(list(reversed(paths))) == ("Beans", "beans")
 
 
 def test_category_fallback() -> None:
+    """Return the configured default category when no path is available."""
     assert category_from_paths([]) == ("Sem Categoria", "sem-categoria")
     assert category_from_paths(None) == ("Sem Categoria", "sem-categoria")
 
 
 def test_slugify() -> None:
+    """Convert text to a lowercase ASCII slug, stripping accents and punctuation.
+
+    The accented inputs are intentional: they verify accent removal.
+    """
     assert slugify("Grãos E Cereais") == "graos-e-cereais"
     assert slugify("  Ação & Reação  ") == "acao-reacao"
     assert slugify("") == ""
 
 
 def _raw_offer(**overrides: object) -> RawOffer:
+    """Build a realistic collector payload from the captured Savegnago data."""
     data: dict[str, object] = {
         "supermarket_slug": "savegnago",
         "store_region_key": "13563-150",
@@ -99,7 +116,7 @@ def _raw_offer(**overrides: object) -> RawOffer:
         "raw_current_price": "R$ 8,79",
         "raw_previous_price": "R$ 9,49",
         "valid_until": VALID_UNTIL,
-        "campaign_tags": ["Ofertas da Semana"],
+        "campaign_tags": ["Weekly Deals"],
         "source_url": "https://www.savegnago.com.br/promocoes",
     }
     data.update(overrides)
@@ -107,6 +124,7 @@ def _raw_offer(**overrides: object) -> RawOffer:
 
 
 def test_normalize_offer_end_to_end() -> None:
+    """Normalize a full collector payload into a validated `OfferIn`."""
     offer = normalize_offer(_raw_offer())
 
     assert offer.name == "Feijão carioca Broto Legal 1kg"
@@ -122,6 +140,7 @@ def test_normalize_offer_end_to_end() -> None:
 
 
 def test_normalize_offer_sanitizes_previous_price_and_defaults() -> None:
+    """Drop a lower previous price and apply defaults for missing fields."""
     offer = normalize_offer(
         _raw_offer(raw_previous_price="R$ 5,00", unit=None, description=None, brand=None)
     )
@@ -134,10 +153,12 @@ def test_normalize_offer_sanitizes_previous_price_and_defaults() -> None:
 
 
 def test_normalize_offer_rejects_invalid_price() -> None:
+    """Raise `ParserError` when the current price cannot be parsed."""
     with pytest.raises(ParserError):
         normalize_offer(_raw_offer(raw_current_price="indisponível"))
 
 
 def test_normalize_offer_rejects_empty_name() -> None:
+    """Raise `ParserError` when the product name is empty after cleanup."""
     with pytest.raises(ParserError):
         normalize_offer(_raw_offer(name="<p> </p>"))

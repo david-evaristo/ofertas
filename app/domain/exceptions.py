@@ -1,22 +1,25 @@
-class OfertasError(Exception):
-    """Exceção base da aplicação."""
+"""Application exception hierarchy."""
 
 
-class CollectorError(OfertasError):
-    """Erro durante a coleta ou navegação no site do supermercado."""
+class OffersError(Exception):
+    """Base exception for the application."""
+
+
+class CollectorError(OffersError):
+    """Failure during collection or navigation of a supermarket website."""
 
 
 class RobotsDisallowedError(CollectorError):
-    """URL bloqueada pelas regras do robots.txt."""
+    """URL blocked by the site's robots.txt rules."""
 
 
 class RegionNotConfiguredError(CollectorError):
-    """Estado de região/CEP ausente ou expirado para a loja."""
+    """Missing or expired region/CEP state for the store."""
 
 
-class ParserError(OfertasError):
-    """Erro ao interpretar payload bruto (JSON/HTML) do supermercado."""
+class ParserError(OffersError):
+    """Failure while interpreting a raw payload (JSON/HTML) from a supermarket."""
 
 
-class PersistenceError(OfertasError):
-    """Erro de integridade ou escrita no banco de dados."""
+class PersistenceError(OffersError):
+    """Integrity or write failure in the database."""

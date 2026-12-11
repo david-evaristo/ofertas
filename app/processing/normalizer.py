@@ -1,4 +1,4 @@
-"""Limpeza de texto e geração de chaves de deduplicação e conteúdo."""
+"""Text cleanup and generation of deduplication and content hashes."""
 
 import hashlib
 import html
@@ -19,7 +19,7 @@ _NON_ALNUM = re.compile(r"[^a-z0-9]+")
 
 
 def clean_html(text: str | None) -> str | None:
-    """Remove tags HTML, decodifica entidades e colapsa espaços em branco."""
+    """Remove HTML tags, decode entities, and collapse whitespace."""
     if not text:
         return None
 
@@ -31,6 +31,7 @@ def clean_html(text: str | None) -> str | None:
 
 
 def _normalize_key_part(value: str | None) -> str:
+    """Normalize a text part into a lowercase ASCII slug."""
     if not value:
         return ""
 
@@ -40,7 +41,7 @@ def _normalize_key_part(value: str | None) -> str:
 
 
 def make_dedup_key(name: str, brand: str | None = None, unit: str | None = None) -> str:
-    """Gera SHA-1 estável de ``nome|marca|unidade`` normalizados."""
+    """Generate a stable SHA-1 hash of normalized name, brand, and unit."""
     payload = "|".join(
         (
             _normalize_key_part(name),
@@ -52,10 +53,12 @@ def make_dedup_key(name: str, brand: str | None = None, unit: str | None = None)
 
 
 def _decimal_hash_part(value: Decimal | None) -> str:
+    """Format a price as a two-decimal string for hashing."""
     return "" if value is None else format(value.quantize(Decimal("0.01")), "f")
 
 
 def _datetime_hash_part(value: datetime | None) -> str:
+    """Format a timestamp as an ISO string for hashing."""
     return "" if value is None else value.isoformat()
 
 
@@ -66,10 +69,10 @@ def make_content_hash(
     valid_until: datetime | None = None,
     campaign_tags: list[str] | None = None,
 ) -> str:
-    """Gera SHA-256 do conteúdo relevante da oferta.
+    """Generate a SHA-256 hash of the offer's relevant content.
 
-    Mudanças de preço, validade ou campanhas produzem um hash diferente, o que
-    dispara a gravação de um novo registro em ``price_history``.
+    Price, validity, or campaign changes produce a different hash, which
+    triggers a new record in `price_history`.
     """
     tags = ",".join(sorted(campaign_tags or []))
     payload = "|".join(
@@ -85,14 +88,14 @@ def make_content_hash(
 
 
 def normalize_offer(raw: RawOffer) -> OfferIn:
-    """Converte um ``RawOffer`` do coletor em ``OfferIn`` validado."""
+    """Convert a collector `RawOffer` into a validated `OfferIn`."""
     name = clean_html(raw.name)
     if not name:
-        raise ParserError("Oferta sem nome de produto")
+        raise ParserError("Offer has no product name")
 
     current_price = parse_price(raw.raw_current_price)
     if current_price is None or current_price <= 0:
-        raise ParserError(f"Preço atual inválido para {name!r}: {raw.raw_current_price!r}")
+        raise ParserError(f"Invalid current price for {name!r}: {raw.raw_current_price!r}")
 
     previous_price = parse_price(raw.raw_previous_price)
     if previous_price is not None and previous_price <= current_price:
