@@ -576,21 +576,39 @@ class ProductRepository:
         """Store the SQLite connection used by every operation."""
         self._conn = conn
 
-    def upsert_offer(self, offer: OfferIn) -> OfferUpsertResult:
+    def upsert_offer(
+        self,
+        offer: OfferIn,
+        *,
+        supermarket_id: int | None = None,
+        store_id: int | None = None,
+        store_id_resolved: bool = False,
+        category_cache: dict[str, int] | None = None,
+        product_cache: dict[tuple[str, str], int] | None = None,
+    ) -> OfferUpsertResult:
         """Persist an offer, keeping one active offer per product and store.
 
         When the offer content changes, the previous active offer is
         deactivated, a new active offer is inserted, and a price history row is
         recorded. Repeated content only refreshes `collected_at`.
+
+        Optional pre-resolved IDs and caches avoid repeated lookups when
+        ingesting many offers in the same run.
         """
-        supermarket_id = self._resolve_supermarket(offer.supermarket_slug)
-        store_id = self._resolve_store(supermarket_id, offer.store_region_key)
-        category_id = CategoryRepository(self._conn).upsert(
-            offer.category_name, offer.category_slug
+        if supermarket_id is None:
+            supermarket_id = self._resolve_supermarket(offer.supermarket_slug)
+        if not store_id_resolved:
+            store_id = self._resolve_store(supermarket_id, offer.store_region_key)
+
+        category_id = self._upsert_category_cached(
+            offer.category_name, offer.category_slug, category_cache
         )
 
         product_id, product_created = self._upsert_product(
-            supermarket_id, category_id, offer
+            supermarket_id,
+            category_id,
+            offer,
+            product_cache=product_cache,
         )
         return self._upsert_offer_row(product_id, store_id, product_created, offer)
 
@@ -875,8 +893,7 @@ class ProductRepository:
         The scope is one supermarket and one store. Passing an empty collection
         deactivates every active offer in that scope.
         """
-        params: list[object] = [store_id, supermarket_id]
-        sql = """
+        base_sql = """
             UPDATE offers
             SET is_active = 0
             WHERE is_active = 1
@@ -885,12 +902,33 @@ class ProductRepository:
                   SELECT id FROM products WHERE supermarket_id = ?
               )
         """
-        if seen_product_ids:
-            placeholders = ", ".join("?" for _ in seen_product_ids)
-            sql += f" AND product_id NOT IN ({placeholders})"
-            params.extend(seen_product_ids)
+        params: list[object] = [store_id, supermarket_id]
 
+        seen_ids = list(dict.fromkeys(int(pid) for pid in seen_product_ids))
+        if not seen_ids:
+            cursor = self._conn.execute(base_sql, params)
+            return cursor.rowcount
+
+        self._conn.execute(
+            "CREATE TEMP TABLE IF NOT EXISTS seen_products (product_id INTEGER PRIMARY KEY)"
+        )
+        self._conn.execute("DELETE FROM seen_products")
+        chunk_size = 500
+        for start in range(0, len(seen_ids), chunk_size):
+            chunk = seen_ids[start : start + chunk_size]
+            self._conn.executemany(
+                "INSERT OR IGNORE INTO seen_products (product_id) VALUES (?)",
+                [(product_id,) for product_id in chunk],
+            )
+
+        sql = (
+            base_sql
+            + """
+              AND product_id NOT IN (SELECT product_id FROM seen_products)
+            """
+        )
         cursor = self._conn.execute(sql, params)
+        self._conn.execute("DELETE FROM seen_products")
         return cursor.rowcount
 
     def _resolve_supermarket(self, slug: str) -> int:
@@ -917,15 +955,87 @@ class ProductRepository:
             )
         return int(row["id"])
 
+    def _upsert_category_cached(
+        self,
+        name: str,
+        slug: str,
+        cache: dict[str, int] | None,
+    ) -> int:
+        """Return a category id, reusing a per-run cache when provided."""
+        if cache is not None and slug in cache:
+            return cache[slug]
+        category_id = CategoryRepository(self._conn).upsert(name, slug)
+        if cache is not None:
+            cache[slug] = category_id
+        return category_id
+
+    def _remember_product(
+        self,
+        cache: dict[tuple[str, str], int] | None,
+        *,
+        supermarket_id: int,
+        external_id: str | None,
+        dedup_key: str,
+        product_id: int,
+    ) -> None:
+        """Store product identity mappings in the per-run cache."""
+        if cache is None:
+            return
+        if external_id:
+            cache[("external_id", f"{supermarket_id}:{external_id}")] = product_id
+        cache[("dedup_key", f"{supermarket_id}:{dedup_key}")] = product_id
+
+    def _lookup_cached_product_id(
+        self,
+        cache: dict[tuple[str, str], int] | None,
+        *,
+        supermarket_id: int,
+        external_id: str | None,
+        dedup_key: str,
+    ) -> int | None:
+        """Return a cached product id for an offer identity, when available."""
+        if cache is None:
+            return None
+        if external_id:
+            cached = cache.get(("external_id", f"{supermarket_id}:{external_id}"))
+            if cached is not None:
+                return cached
+        return cache.get(("dedup_key", f"{supermarket_id}:{dedup_key}"))
+
     def _upsert_product(
-        self, supermarket_id: int, category_id: int, offer: OfferIn
+        self,
+        supermarket_id: int,
+        category_id: int,
+        offer: OfferIn,
+        *,
+        product_cache: dict[tuple[str, str], int] | None = None,
     ) -> tuple[int, bool]:
         """Insert or update the product and report whether it was created."""
+        cached_id = self._lookup_cached_product_id(
+            product_cache,
+            supermarket_id=supermarket_id,
+            external_id=offer.external_id,
+            dedup_key=offer.dedup_key,
+        )
+
         product = None
-        if offer.external_id is not None:
+        if cached_id is not None:
             product = self._conn.execute(
                 """
-                SELECT id, external_id FROM products
+                SELECT id, external_id, sku_id, ean, name, description, brand, unit,
+                       image_url, category_id, dedup_key
+                FROM products
+                WHERE id = ?
+                """,
+                (cached_id,),
+            ).fetchone()
+
+        if product is None and offer.external_id is not None:
+            product = self._conn.execute(
+                """
+                SELECT id, external_id, sku_id, ean, name, description, brand, unit,
+                       image_url, category_id, dedup_key
+                FROM products
                 WHERE supermarket_id = ? AND external_id = ?
                 """,
                 (supermarket_id, offer.external_id),
@@ -933,7 +1043,9 @@ class ProductRepository:
         if product is None:
             product = self._conn.execute(
                 """
-                SELECT id, external_id FROM products
+                SELECT id, external_id, sku_id, ean, name, description, brand, unit,
+                       image_url, category_id, dedup_key
+                FROM products
                 WHERE supermarket_id = ? AND dedup_key = ?
                 """,
                 (supermarket_id, offer.dedup_key),
@@ -963,7 +1075,15 @@ class ProductRepository:
                     offer.dedup_key,
                 ),
             ).fetchone()
-            return int(row["id"]), True
+            product_id = int(row["id"])
+            self._remember_product(
+                product_cache,
+                supermarket_id=supermarket_id,
+                external_id=offer.external_id,
+                dedup_key=offer.dedup_key,
+                product_id=product_id,
+            )
+            return product_id, True
 
         product_id = int(product["id"])
         external_id = offer.external_id or product["external_id"]
@@ -971,33 +1091,53 @@ class ProductRepository:
             # Keep the existing identifier to avoid colliding with another SKU.
             external_id = product["external_id"]
 
-        self._conn.execute(
-            """
-            UPDATE products
-            SET external_id = ?,
-                sku_id = ?,
-                ean = ?,
-                name = ?,
-                description = ?,
-                brand = ?,
-                unit = ?,
-                image_url = ?,
-                category_id = ?,
-                updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
-            WHERE id = ?
-            """,
-            (
-                external_id,
-                offer.sku_id,
-                offer.ean,
-                offer.name,
-                offer.description,
-                offer.brand,
-                offer.unit,
-                offer.image_url,
-                category_id,
-                product_id,
-            ),
+        desired = (
+            external_id,
+            offer.sku_id,
+            offer.ean,
+            offer.name,
+            offer.description,
+            offer.brand,
+            offer.unit,
+            offer.image_url,
+            category_id,
+        )
+        current = (
+            product["external_id"],
+            product["sku_id"],
+            product["ean"],
+            product["name"],
+            product["description"],
+            product["brand"],
+            product["unit"],
+            product["image_url"],
+            product["category_id"],
+        )
+        if desired != current:
+            self._conn.execute(
+                """
+                UPDATE products
+                SET external_id = ?,
+                    sku_id = ?,
+                    ean = ?,
+                    name = ?,
+                    description = ?,
+                    brand = ?,
+                    unit = ?,
+                    image_url = ?,
+                    category_id = ?,
+                    updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+                WHERE id = ?
+                """,
+                (*desired, product_id),
+            )
+
+        self._remember_product(
+            product_cache,
+            supermarket_id=supermarket_id,
+            external_id=external_id,
+            dedup_key=offer.dedup_key,
+            product_id=product_id,
         )
         return product_id, False
 

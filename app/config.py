@@ -35,6 +35,7 @@ class Settings(BaseSettings):
 
     jauserve_base_url: str = "https://www.jauserve.com.br"
     jauserve_store_postcodes: str = "13560-190,13560-462"
+    jauserve_max_pages: int = Field(default=200, ge=1, le=500)
 
     @property
     def jauserve_postcodes(self) -> list[str]:

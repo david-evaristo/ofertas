@@ -151,11 +151,15 @@ class SavegnagoCollector(SupermarketCollector):
         collected: dict[str, RawOffer] = {}
         failures: list[Exception] = []
         tasks: set[asyncio.Task[None]] = set()
+        response_count = 0
+        started = asyncio.get_running_loop().time()
 
         def on_response(response: Response) -> None:
             """Schedule parsing of product GraphQL responses."""
             if not self._is_products_response(response.url):
                 return
+            nonlocal response_count
+            response_count += 1
             source_url = page.url
             task = asyncio.create_task(
                 self._handle_response(response, source_url, collected)
@@ -172,6 +176,8 @@ class SavegnagoCollector(SupermarketCollector):
             total_listings = len(listing_urls)
 
             for index, listing_url in enumerate(listing_urls, start=1):
+                listing_started = asyncio.get_running_loop().time()
+                before = len(collected)
                 logger.info(
                     "Paginating listing %d/%d: %s",
                     index,
@@ -180,6 +186,14 @@ class SavegnagoCollector(SupermarketCollector):
                 )
                 await self._paginate_listing(
                     page, listing_url, policy, collected, tasks, failures
+                )
+                logger.info(
+                    "Listing %d/%d finished: +%d offers (total=%d elapsed=%.2fs)",
+                    index,
+                    total_listings,
+                    len(collected) - before,
+                    len(collected),
+                    asyncio.get_running_loop().time() - listing_started,
                 )
         finally:
             page.remove_listener("response", on_response)
@@ -191,8 +205,11 @@ class SavegnagoCollector(SupermarketCollector):
             ) from failures[0]
 
         logger.info(
-            "Finished Savegnago navigation: %d unique offers collected",
+            "Finished Savegnago navigation: %d unique offers collected "
+            "(%d GraphQL responses, %.2fs)",
             len(collected),
+            response_count,
+            asyncio.get_running_loop().time() - started,
         )
         return list(collected.values())
 
@@ -358,8 +375,37 @@ class SavegnagoCollector(SupermarketCollector):
             collected[key] = offer
 
     async def _scroll(self, page: Page) -> None:
-        """Scroll the page to trigger lazy loading of additional products."""
+        """Scroll the page to trigger lazy loading of additional products.
+
+        Stops early when the page reaches the bottom and its height stops
+        growing, avoiding unnecessary waits on short pages.
+        """
+        stable_rounds = 0
+        last_height = 0
         for step in range(1, self.SCROLL_STEPS + 1):
+            height = await page.evaluate(
+                "() => Math.max(document.body?.scrollHeight || 0, "
+                "document.documentElement?.scrollHeight || 0)"
+            )
+            if height == last_height:
+                stable_rounds += 1
+            else:
+                stable_rounds = 0
+            last_height = height
+
+            at_bottom = await page.evaluate(
+                "() => (window.scrollY + window.innerHeight) >= "
+                "(Math.max(document.body?.scrollHeight || 0, "
+                "document.documentElement?.scrollHeight || 0) - 10)"
+            )
+            if at_bottom and stable_rounds >= 1 and step > 1:
+                logger.debug(
+                    "Stopping scroll early at step %d/%d (page height stable at bottom)",
+                    step,
+                    self.SCROLL_STEPS,
+                )
+                break
+
             await page.mouse.wheel(0, self.SCROLL_DELTA_PX)
             delay = self._random_delay()
             logger.debug(
