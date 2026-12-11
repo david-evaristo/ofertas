@@ -1,1 +1,1 @@
-"""Camada de persistência em SQLite."""
+"""SQLite persistence layer."""

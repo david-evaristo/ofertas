@@ -29,6 +29,18 @@
 - O coletor deve validar toda URL contra o `robots.txt`; o plano exige o pacote `protego`, que ainda **não** está em `pyproject.toml`/`uv.lock` — adicione com `uv add protego` ao implementar o coletor.
 - O Savegnago é VTEX GraphQL (`operationName=Products`). Campos do payload: `productId`, `items[0].{itemId,ean,measurementUnit,images,sellers}`, `sellers[0].commertialOffer.{Price,ListPrice,PriceValidUntil}` (a grafia do VTEX é `commertialOffer`), `productClusters[].name`, `categories` como array de caminhos. O CEP/região afeta os preços, então as requisições precisam do `state.json` armazenado.
 
+## Idioma do código
+
+- Use **inglês** em todos os artefatos de código: nomes de diretórios, nomes de arquivos, módulos, variáveis, classes, funções, métodos, constantes, docstrings, comentários, mensagens de erro/exceção e mensagens de log.
+- **Todo** módulo, classe, função e método deve ter docstring em inglês, mesmo quando a implementação é trivial.
+- Mensagens de commit também em inglês, no imperativo (ver `## Branches e commits`).
+- Não use acentos nem palavras em português em código, inclusive em strings de exemplo, fixtures e dados de teste.
+
+Exemplos:
+- Ruim: `def calcular_desconto(preco):` / Bom: `def calculate_discount(price):`
+- Ruim: `logger.info("ofertas salvas")` / Bom: `logger.info("Saved offers")`
+- Ruim: `raise ValueError("preço inválido")` / Bom: `raise ValueError("Invalid price")`
+
 ## Branches e commits
 
 - `main` é a branch estável (a antiga `master` deve ser renomeada para `main`).
@@ -38,5 +50,5 @@
 - **Nunca faça push (nem abra PR) sem solicitação explícita do usuário.** Preparar commits e merges locais é permitido; publicar não.
 - Antes de commitar, rode `uv run ruff check .` e `uv run pytest`; não crie commit com testes ou lint quebrados.
 - Use um commit por mudança lógica (ex.: uma fase ou um módulo). Não misture refatoração, feature e correção não relacionadas.
-- Mensagem no padrão Conventional Commits, em português e no imperativo, com escopo opcional: `feat: adiciona parser do Savegnago`, `fix: corrige cálculo de desconto`, `test: cobre idempotência da ingestão`, `docs: atualiza README`, `chore: adiciona protego`.
+- Mensagem no padrão Conventional Commits, em inglês e no imperativo, com escopo opcional: `feat: add Savegnago parser`, `fix: correct discount calculation`, `test: cover ingestion idempotency`, `docs: update README`, `chore: add protego`.
 - Nunca versione `.env`, `data/`, `recon_out/` nem `.venv/`; confirme com `git status` antes de commitar.

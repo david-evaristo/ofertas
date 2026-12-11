@@ -1,3 +1,5 @@
+"""Pydantic contracts for raw offers, persisted offers, and API responses."""
+
 from datetime import datetime
 from decimal import Decimal
 from typing import TypeVar
@@ -8,7 +10,7 @@ T = TypeVar("T")
 
 
 class RawOffer(BaseModel):
-    """Representação intermediária extraída diretamente pelo coletor antes da normalização."""
+    """Intermediate offer representation extracted by the collector before normalization."""
 
     supermarket_slug: str
     store_region_key: str | None = None
@@ -30,7 +32,7 @@ class RawOffer(BaseModel):
 
 
 class OfferIn(BaseModel):
-    """Dados validados e padronizados prontos para persistência."""
+    """Validated, normalized offer data ready for persistence."""
 
     supermarket_slug: str = Field(min_length=1)
     store_region_key: str | None = None
@@ -57,6 +59,7 @@ class OfferIn(BaseModel):
     @field_validator("previous_price")
     @classmethod
     def validate_previous_price(cls, value: Decimal | None, info: ValidationInfo) -> Decimal | None:
+        """Discard a previous price that is not higher than the current price."""
         current = info.data.get("current_price")
         if value is not None and current is not None and value < current:
             return None
@@ -64,6 +67,8 @@ class OfferIn(BaseModel):
 
 
 class SupermarketOut(BaseModel):
+    """Supermarket row returned by the API."""
+
     model_config = ConfigDict(from_attributes=True)
 
     id: int
@@ -74,6 +79,8 @@ class SupermarketOut(BaseModel):
 
 
 class StoreOut(BaseModel):
+    """Store row returned by the API."""
+
     model_config = ConfigDict(from_attributes=True)
 
     id: int
@@ -84,6 +91,8 @@ class StoreOut(BaseModel):
 
 
 class CategoryOut(BaseModel):
+    """Category row returned by the API."""
+
     model_config = ConfigDict(from_attributes=True)
 
     id: int
@@ -92,6 +101,8 @@ class CategoryOut(BaseModel):
 
 
 class OfferSummaryOut(BaseModel):
+    """Compact active-offer summary embedded in product responses."""
+
     model_config = ConfigDict(from_attributes=True)
 
     id: int
@@ -107,6 +118,8 @@ class OfferSummaryOut(BaseModel):
 
 
 class ProductOut(BaseModel):
+    """Product row with its category and active offer, returned by the API."""
+
     model_config = ConfigDict(from_attributes=True)
 
     id: int
@@ -127,6 +140,8 @@ class ProductOut(BaseModel):
 
 
 class OfferOut(BaseModel):
+    """Full offer row returned by the API."""
+
     model_config = ConfigDict(from_attributes=True)
 
     id: int
@@ -151,6 +166,8 @@ class OfferOut(BaseModel):
 
 
 class PaginatedResponse[T](BaseModel):
+    """Generic paginated response envelope."""
+
     items: list[T]
     total: int
     limit: int
