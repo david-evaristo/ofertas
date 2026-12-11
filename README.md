@@ -1,34 +1,407 @@
-# Plataforma de Ofertas de Supermercados (São Carlos/SP)
+<div align="center">
 
-Backend em Python para coleta, normalização, armazenamento e consulta de promoções de supermercados de São Carlos/SP, iniciando pelo **Savegnago**.
+# 🛒 Ofertas de Supermercados — São Carlos/SP
 
-## Instalação com `uv`
+[![Python 3.13+](https://img.shields.io/badge/python-3.13+-blue.svg?logo=python&logoColor=white)](https://www.python.org/)
+[![FastAPI](https://img.shields.io/badge/FastAPI-0.167+-009688.svg?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
+[![SQLite](https://img.shields.io/badge/SQLite-WAL-003B57.svg?logo=sqlite&logoColor=white)](https://www.sqlite.org/)
+[![Playwright](https://img.shields.io/badge/Playwright-1.66+-2EAD33.svg?logo=playwright&logoColor=white)](https://playwright.dev/)
+[![Ruff](https://img.shields.io/badge/code%20style-ruff-000000.svg)](https://github.com/astral-sh/ruff)
+[![Tests](https://img.shields.io/badge/tests-86%20passed-brightgreen.svg)](#-testes)
 
-```bash
-uv sync
-uv run playwright install chromium
+**Backend em Python para coleta, normalização, armazenamento e consulta de promoções de supermercados de São Carlos/SP, começando pelo Savegnago.**
+
+[Visão geral](#-visão-geral) • [Arquitetura](#-arquitetura) • [Estrutura](#-estrutura-do-projeto) • [Quickstart](#-quickstart) • [CLI](#-cli) • [API](#-api-rest) • [Configuração](#-configuração) • [Testes](#-testes)
+
+</div>
+
+---
+
+## ⚡ Visão geral
+
+O projeto mantém um catálogo local de ofertas de supermercados, com histórico de preços e uma API REST somente leitura. A coleta é desacoplada da API e roda exclusivamente pela CLI, de forma agendável.
+
+O Savegnago usa **VTEX IO** e carrega os produtos via GraphQL (`operationName=Products`). O coletor intercepta passivamente essas respostas usando Playwright, respeita o `robots.txt` e persiste tudo em **SQLite** com deduplicação e histórico.
+
+```text
+Coletor (Playwright) → RawOffer → Processamento → OfferIn → SQLite → API REST (FastAPI)
 ```
 
-## Uso
+> [!IMPORTANT]
+> A API nunca abre navegador. Toda coleta roda via CLI (`uv run python -m app.cli collect savegnago`), o que permite agendar a execução com `cron` ou `systemd timer`.
+
+---
+
+## ✨ Destaques
+
+- 🕸️ **Coleta passiva e conformidade**: valida cada URL contra o `robots.txt` com `protego` antes de navegar.
+- 🧩 **Arquitetura de plugins**: novos supermercados implementam `SupermarketCollector` e são registrados em `CollectorRegistry`, sem alterar API, schema ou processamento.
+- 📍 **Regionalização por CEP**: a sessão (`storage_state`) do Savegnago representa a região de São Carlos (`13563-150`), que afeta preços e disponibilidade.
+- 🧼 **Normalização robusta**: limpeza de HTML, conversão segura de preços para `Decimal`, categoria por árvore VTEX, `dedup_key` (SHA-1) e `content_hash` (SHA-256).
+- ♻️ **Idempotência**: coletas repetidas atualizam `collected_at` sem duplicar ofertas ou inflar o histórico; mudanças de preço geram novo registro em `price_history`.
+- 📉 **Desativação automática**: ofertas que desaparecem de uma coleta são marcadas com `is_active = 0`.
+- 🧾 **Auditoria**: cada execução é registrada em `scrape_runs` com status (`running`, `success`, `partial`, `failed`) e métricas.
+- 🚀 **API somente leitura**: produtos, ofertas, categorias e lojas com filtros, ordenação e paginação.
+- 🪵 **Logs de progresso**: acompanhe páginas visitadas, ofertas encontradas e persistência em tempo real.
+
+---
+
+## 🏗 Arquitetura
+
+```mermaid
+flowchart LR
+    subgraph Coleta["Coleta (CLI)"]
+        CLI["app/cli.py"]
+        Registry["CollectorRegistry"]
+        Collector["SavegnagoCollector<br/>Playwright + robots.txt"]
+        CLI --> Registry --> Collector
+    end
+
+    subgraph Processamento["Processamento puro"]
+        Raw["RawOffer"]
+        Normalizer["normalize_offer()<br/>preços, categorias e hashes"]
+        OfferIn["OfferIn"]
+        Collector --> Raw --> Normalizer --> OfferIn
+    end
+
+    subgraph Persistência["Persistência"]
+        Repos["Repositories<br/>upsert + histórico"]
+        DB[("SQLite<br/>WAL + foreign_keys")]
+        OfferIn --> Repos --> DB
+    end
+
+    subgraph Leitura["Leitura"]
+        API["FastAPI<br/>somente leitura"]
+        API --> Repos
+    end
+```
+
+### Fluxo de uma coleta
+
+1. A CLI carrega `Settings` e abre a conexão SQLite.
+2. O `CollectorRegistry` cria o coletor do supermercado.
+3. O coletor valida o `robots.txt`, navega pelas páginas de ofertas e intercepta as respostas GraphQL.
+4. O parser converte o payload VTEX em `RawOffer`.
+5. O normalizador gera `OfferIn` (preço, desconto, categoria, hashes).
+6. Os repositórios fazem upsert de produtos/ofertas e gravam histórico quando o conteúdo muda.
+7. O `scrape_run` é finalizado com status e métricas.
+
+---
+
+## 🧱 Estrutura do projeto
+
+```text
+ofertas/
+├── app/
+│   ├── config.py                  # Settings via pydantic-settings
+│   ├── logging_config.py          # Logs estruturados no stdout
+│   ├── cli.py                     # init-db, collect <slug>, status
+│   ├── domain/
+│   │   ├── exceptions.py          # Hierarquia de erros de domínio
+│   │   └── schemas.py             # RawOffer, OfferIn e DTOs da API
+│   ├── collectors/
+│   │   ├── base.py                # ABC + guarda de robots.txt
+│   │   ├── registry.py            # Registro dinâmico por slug
+│   │   └── savegnago/
+│   │       ├── collector.py        # Playwright + interceptação GraphQL
+│   │       └── parser.py           # Payload VTEX -> RawOffer
+│   ├── processing/
+│   │   ├── prices.py              # Preços, Decimal e desconto
+│   │   ├── categories.py          # Árvore VTEX -> categoria/slug
+│   │   └── normalizer.py          # HTML, dedup_key e content_hash
+│   ├── persistence/
+│   │   ├── database.py            # Conexão SQLite (WAL, FK) e init_db
+│   │   ├── schema.sql             # DDL completo
+│   │   └── repositories.py        # Upserts, histórico e consultas
+│   ├── services/
+│   │   └── ingestion.py           # Orquestração + auditoria
+│   └── api/
+│       ├── main.py                # App FastAPI e /health
+│       ├── deps.py                # Conexão, repositórios e paginação
+│       └── routers/               # supermarkets, categories, products, offers
+├── tests/
+│   ├── fixtures/                  # Amostra real do Savegnago
+│   ├── unit/                      # Preços, normalização, parser, schema
+│   └── integration/               # Repositórios, ingestão e API
+├── docs/plan/
+│   └── plano_completo_do_projeto.md
+├── reconnaissance/
+│   └── reconnaissance_2.py        # Renova recon_out/state.json (CEP)
+├── recon_out/                     # Sessão e payloads capturados (ignorado)
+├── data/                          # Banco SQLite (ignorado)
+├── .env.example
+├── pyproject.toml
+└── README.md
+```
+
+### Referência por camada
+
+| Camada | Caminho | Responsabilidade |
+|---|---|---|
+| Configuração | [`app/config.py`](app/config.py) | Variáveis tipadas, caminhos e parâmetros do scraper. |
+| Coleta | [`app/collectors/`](app/collectors/) | Interface base, registro de plugins e coletor Savegnago. |
+| Processamento | [`app/processing/`](app/processing/) | Conversão de preços, categorias, limpeza e hashes. |
+| Persistência | [`app/persistence/`](app/persistence/) | Schema, conexão SQLite e repositórios transacionais. |
+| Orquestração | [`app/services/ingestion.py`](app/services/ingestion.py) | Pipeline fim a fim e auditoria em `scrape_runs`. |
+| API | [`app/api/`](app/api/) | Endpoints REST somente leitura e injeção de dependências. |
+| CLI | [`app/cli.py`](app/cli.py) | `init-db`, `collect <slug>` e `status`. |
+| Testes | [`tests/`](tests/) | Unitários e de integração, sem acesso à rede. |
+
+---
+
+## 🚀 Quickstart
+
+### Pré-requisitos
+
+- [`uv`](https://docs.astral.sh/uv/) instalado.
+- Python 3.13 (o `uv` baixa a versão definida em `.python-version`).
+- Chromium do Playwright.
+- Para coletar o Savegnago: uma sessão regional válida em `recon_out/state.json`.
+
+### Instalação
 
 ```bash
-# Criar o schema SQLite
+git clone https://github.com/david-evaristo/ofertas.git
+cd ofertas
+
+uv sync
+uv run playwright install chromium
+
+cp .env.example .env
+```
+
+### Banco e primeira coleta
+
+```bash
+# Cria o schema SQLite em data/offers.db
 uv run python -m app.cli init-db
 
-# Coletar e persistir as ofertas do Savegnago (requer recon_out/state.json)
-# Defina LOG_LEVEL=DEBUG no .env para ver o progresso detalhado de cada pagina
+# Coleta e persiste as ofertas do Savegnago
 uv run python -m app.cli collect savegnago
 
-# Ver totais do catálogo e últimas execuções
+# Mostra totais do catálogo e últimas execuções
 uv run python -m app.cli status
+```
 
-# API somente leitura
+Saída esperada da CLI:
+
+```text
+Database: data/offers.db
+Catalog: 1 supermarkets, 1 stores, 28 categories, 41 products, 41 active offers
+Recent scrape runs:
+  #1 savegnago success started=... finished=... found=41 new=41 updated=0
+```
+
+### Sessão regional do Savegnago
+
+O arquivo `recon_out/state.json` guarda a sessão com o CEP `13563-150`. Se ele expirar ou os preços vierem da região errada, renove a sessão com:
+
+```bash
+uv run python reconnaissance/reconnaissance_2.py
+```
+
+O script abre o navegador, pede para informar o CEP no site e salva o novo `state.json`.
+
+---
+
+## 🖥️ CLI
+
+| Comando | Descrição |
+|---|---|
+| `uv run python -m app.cli init-db` | Cria o schema no banco configurado. |
+| `uv run python -m app.cli collect savegnago` | Executa o coletor, normaliza e persiste; audita em `scrape_runs`. |
+| `uv run python -m app.cli status` | Exibe totais do catálogo e as últimas execuções. |
+
+Os logs saem no `stdout` com timestamp. Ajuste no `.env`:
+
+```dotenv
+LOG_LEVEL=INFO    # progresso padrão
+LOG_LEVEL=DEBUG   # scroll, respostas GraphQL e detalhes por produto
+```
+
+Exemplo de acompanhamento:
+
+```text
+INFO | app.collectors.savegnago.collector | Visiting offer page 1/4: https://www.savegnago.com.br/promocoes
+INFO | app.collectors.savegnago.collector | Finished Savegnago navigation: 41 unique offers from 4 pages
+INFO | app.services.ingestion | Persisted 41/41 raw offers (0 new, 41 updated, 0 invalid)
+INFO | app.services.ingestion | Ingestion finished for savegnago: status=success found=41 new=0 updated=41 ...
+```
+
+---
+
+## 🌐 API REST
+
+```bash
 uv run uvicorn app.api.main:app --reload
 ```
 
-## Validação
+- Base local: `http://127.0.0.1:8000`
+- Swagger UI: `http://127.0.0.1:8000/docs`
+- OpenAPI: `http://127.0.0.1:8000/openapi.json`
+
+### Endpoints
+
+| Método | Rota | Descrição |
+|---|---|---|
+| `GET` | `/health` | Status da API e conectividade com o SQLite. |
+| `GET` | `/supermarkets` | Supermercados cadastrados. |
+| `GET` | `/supermarkets/{slug}/stores` | Lojas/regiões monitoradas de uma rede. |
+| `GET` | `/categories` | Categorias com contagem de ofertas ativas. |
+| `GET` | `/products` | Produtos com oferta ativa e filtros. |
+| `GET` | `/products/{id}` | Produto, oferta ativa e histórico recente. |
+| `GET` | `/offers` | Ofertas com filtros, ordenação e paginação. |
+
+### Filtros
+
+| Endpoint | Parâmetros |
+|---|---|
+| `/products` | `q`, `category`, `supermarket`, `min_price`, `max_price`, `only_discounted`, `limit`, `offset` |
+| `/offers` | `q`, `category`, `supermarket`, `min_price`, `max_price`, `active`, `sort`, `limit`, `offset` |
+
+`sort` aceita `discount_desc` (padrão) ou `price_asc`. Todas as listagens retornam o envelope:
+
+```json
+{
+  "items": [],
+  "total": 0,
+  "limit": 20,
+  "offset": 0
+}
+```
+
+### Exemplos
 
 ```bash
+# Maiores descontos
+curl 'http://127.0.0.1:8000/offers?sort=discount_desc&limit=5'
+
+# Produtos com desconto em uma categoria
+curl 'http://127.0.0.1:8000/products?category=desodorantes&only_discounted=true'
+
+# Busca por nome ou marca
+curl 'http://127.0.0.1:8000/offers?q=dove&min_price=10&max_price=20'
+
+# Detalhe com histórico de preços
+curl 'http://127.0.0.1:8000/products/13'
+```
+
+---
+
+## 🗄️ Modelo de dados
+
+| Tabela | Conteúdo |
+|---|---|
+| `supermarkets` | Redes cadastradas (`slug` único). |
+| `stores` | Lojas/regiões por rede (`UNIQUE(supermarket_id, region_key)`). |
+| `categories` | Categorias normalizadas (`slug` único). |
+| `products` | Produtos com `UNIQUE(supermarket_id, dedup_key)` e `external_id` único quando não nulo. |
+| `offers` | Oferta ativa/histórica, preços, desconto, validade e `content_hash`. |
+| `price_history` | Série temporal gravada quando o conteúdo/preço muda. |
+| `scrape_runs` | Auditoria de cada execução da coleta. |
+
+### Deduplicação
+
+- Produto: `(supermarket_id, external_id)` quando disponível; caso contrário, `(supermarket_id, dedup_key)`.
+- `dedup_key = SHA1(nome normalizado | marca | unidade)`.
+- Oferta: `content_hash = SHA256(preço atual | preço anterior | validade | campanhas)`.
+- Mesmo hash: apenas atualiza `collected_at`. Hash diferente: desativa a anterior, insere nova e grava `price_history`.
+
+---
+
+## 🤖 Coleta e conformidade
+
+- O `robots.txt` é buscado e interpretado antes de qualquer navegação.
+- Apenas rotas permitidas são acessadas: `/promocoes`, `/ofertas-da-semana`, `/descontos-save-ganhe` e `/ofertas-exclusivas-online`.
+- A coleta é passiva: o coletor não dispara queries GraphQL próprias; apenas lê as respostas que a página já emite.
+- Há delays aleatórios entre scrolls para reduzir carga no site.
+- O parser ignora produtos sem nome ou preço e a ingestão marca a execução como `partial` quando alguma oferta não pode ser normalizada.
+- Falhas do coletor são registradas em `scrape_runs` com status `failed`, erro e `finished_at`, e depois relançadas para a CLI retornar código de erro.
+
+---
+
+## ⚙️ Configuração
+
+Todas as variáveis são carregadas do `.env` via `pydantic-settings`. Use [`.env.example`](.env.example) como base.
+
+| Variável | Padrão | Descrição |
+|---|---|---|
+| `APP_NAME` | `Offers Platform - São Carlos/SP` | Nome exibido na API. |
+| `APP_ENV` | `development` | Ambiente da aplicação. |
+| `LOG_LEVEL` | `INFO` | Nível dos logs (`DEBUG`, `INFO`, `WARNING`, ...). |
+| `DATABASE_PATH` | `data/offers.db` | Caminho do SQLite. |
+| `SCRAPER_USER_AGENT` | `OffersSaoCarlosBot/0.1 (...)` | User-agent usado na coleta. |
+| `SCRAPER_MIN_DELAY_SECONDS` | `2.5` | Delay mínimo entre scrolls. |
+| `SCRAPER_MAX_DELAY_SECONDS` | `4.5` | Delay máximo entre scrolls. |
+| `SCRAPER_TIMEOUT_MS` | `30000` | Timeout de navegação/requisição. |
+| `SCRAPER_HEADLESS` | `true` | Executa o Chromium em modo headless. |
+| `SAVEGNAGO_BASE_URL` | `https://www.savegnago.com.br` | Site alvo. |
+| `SAVEGNAGO_CEP` | `13563-150` | CEP/região monitorada. |
+| `SAVEGNAGO_STORAGE_STATE` | `recon_out/state.json` | Sessão regional do Savegnago. |
+| `API_DEFAULT_LIMIT` | `20` | Limite padrão de paginação. |
+| `API_MAX_LIMIT` | `100` | Limite máximo de paginação. |
+
+> [!NOTE]
+> `.env`, `data/`, `recon_out/` e `.venv/` são ignorados pelo Git. Nunca versione sessões ou o banco local.
+
+---
+
+## 🧪 Testes
+
+```bash
+# Suíte completa (86 testes, sem acesso à rede)
 uv run pytest
+
+# Um arquivo específico
+uv run pytest tests/unit/test_normalizer.py
+
+# Um teste específico
+uv run pytest tests/integration/test_ingestion.py -k idempotent
+
+# Lint
 uv run ruff check .
 ```
+
+| Área | Testes |
+|---|---|
+| Schema e configuração | [`tests/unit/test_schema.py`](tests/unit/test_schema.py) |
+| Preços e normalização | [`tests/unit/test_prices.py`](tests/unit/test_prices.py), [`tests/unit/test_normalizer.py`](tests/unit/test_normalizer.py) |
+| Parser e coletor | [`tests/unit/test_savegnago_parser.py`](tests/unit/test_savegnago_parser.py) |
+| Repositórios | [`tests/integration/test_repositories.py`](tests/integration/test_repositories.py) |
+| Ingestão e CLI | [`tests/integration/test_ingestion.py`](tests/integration/test_ingestion.py) |
+| API REST | [`tests/integration/test_api.py`](tests/integration/test_api.py) |
+
+Os testes usam SQLite `:memory:`, `pytest-asyncio` em modo automático e nunca acessam a rede.
+
+---
+
+## 📅 Operação
+
+### Agendamento com cron
+
+```cron
+0 6 * * * cd /caminho/para/ofertas && flock -n /tmp/savegnago.lock .venv/bin/python -m app.cli collect savegnago >> /var/log/ofertas.log 2>&1
+```
+
+### Verificação rápida
+
+```bash
+uv run python -m app.cli status
+curl -s http://127.0.0.1:8000/health
+```
+
+### Rotina recomendada
+
+- Rodar a coleta diariamente e monitorar `scrape_runs` com `failed`/`partial`.
+- Renovar `recon_out/state.json` quando a sessão/CEP expirar.
+- Fazer backup do SQLite considerando os arquivos WAL.
+- Configurar rotação dos logs.
+- Publicar a API atrás de Nginx/Caddy com HTTPS, sem expor a coleta.
+
+---
+
+## 📚 Documentação
+
+- [Plano completo do projeto](docs/plan/plano_completo_do_projeto.md) — arquitetura, modelo de dados, contrato da API e cronograma.
+- [AGENTS.md](AGENTS.md) — convenções de código, branches, commits e armadilhas do projeto.
+- Swagger interativo em `/docs` quando a API estiver rodando.
