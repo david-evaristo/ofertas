@@ -132,6 +132,7 @@ class SavegnagoCollector(SupermarketCollector):
 
     async def collect(self) -> list[RawOffer]:
         """Navigate the allowed offer pages and return the intercepted offers."""
+        self.complete = True
         state_path = self.settings.savegnago_storage_state
         if not state_path.exists():
             raise RegionNotConfiguredError(
@@ -282,6 +283,7 @@ class SavegnagoCollector(SupermarketCollector):
         except Exception as exc:  # noqa: BLE001 - continue with fixed listings
             logger.warning("Failed to load showcase %s: %s", showcase_url, exc)
             failures.append(exc)
+            self.complete = False
             return []
 
         await self._scroll(page)
@@ -350,6 +352,7 @@ class SavegnagoCollector(SupermarketCollector):
                 logger.warning("Failed to load %s: %s", page_url, exc)
                 if page_number == 1:
                     failures.append(exc)
+                self.complete = False
                 break
 
             await self._scroll(page)

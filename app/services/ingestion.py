@@ -155,11 +155,13 @@ def ingest_raw_offers(
     supermarket_id: int,
     store_id: int | None,
     run_id: int,
+    complete: bool = True,
 ) -> IngestionReport:
     """Normalize and persist raw offers, then close the scrape run.
 
-    Offers that cannot be normalized are skipped and counted as parse errors;
-    the run is marked `partial` in that case and `success` otherwise.
+    Offers that cannot be normalized are skipped and counted as parse errors.
+    When the collection is incomplete, missing offers are not deactivated to
+    avoid retiring valid catalog entries; the run is marked `partial`.
     """
     products = ProductRepository(conn)
     runs = ScrapeRunRepository(conn)
@@ -219,17 +221,29 @@ def ingest_raw_offers(
             )
 
     deactivate_started = monotonic()
-    items_deactivated = products.deactivate_missing_offers(
-        supermarket_id,
-        store_id,
-        seen_product_ids,
-    )
+    if complete:
+        items_deactivated = products.deactivate_missing_offers(
+            supermarket_id,
+            store_id,
+            seen_product_ids,
+        )
+    else:
+        items_deactivated = 0
+        logger.warning(
+            "Collection is incomplete; skipping offer deactivation for %s (region=%s)",
+            supermarket_slug,
+            store_region_key,
+        )
     deactivate_seconds = monotonic() - deactivate_started
 
-    status: ScrapeRunStatus = "success" if parse_errors == 0 else "partial"
-    error = None
+    errors: list[str] = []
     if parse_errors:
-        error = f"{parse_errors} raw offer(s) failed normalization"
+        errors.append(f"{parse_errors} raw offer(s) failed normalization")
+    if not complete:
+        errors.append("incomplete collection; deactivation skipped")
+
+    status: ScrapeRunStatus = "success" if not errors else "partial"
+    error = "; ".join(errors) if errors else None
 
     runs.finish(
         run_id,
@@ -334,6 +348,7 @@ async def run_collection(
                     supermarket_id=supermarket_id,
                     store_id=store_id,
                     run_id=run_id,
+                    complete=collector.complete,
                 )
             )
         persist_seconds = monotonic() - persist_started
