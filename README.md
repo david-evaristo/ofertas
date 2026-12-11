@@ -7,7 +7,7 @@
 [![SQLite](https://img.shields.io/badge/SQLite-WAL-003B57.svg?logo=sqlite&logoColor=white)](https://www.sqlite.org/)
 [![Playwright](https://img.shields.io/badge/Playwright-1.66+-2EAD33.svg?logo=playwright&logoColor=white)](https://playwright.dev/)
 [![Ruff](https://img.shields.io/badge/code%20style-ruff-000000.svg)](https://github.com/astral-sh/ruff)
-[![Tests](https://img.shields.io/badge/tests-102%20passed-brightgreen.svg)](#-testes)
+[![Tests](https://img.shields.io/badge/tests-121%20passed-brightgreen.svg)](#-testes)
 
 **Backend em Python para coleta, normalização, armazenamento e consulta de promoções de supermercados de São Carlos/SP, com coletores para Savegnago e Jaú Serve.**
 
@@ -327,6 +327,7 @@ curl 'http://127.0.0.1:8000/products/13'
 - A coleta é passiva: o coletor não dispara queries GraphQL próprias; apenas lê as respostas que a página já emite.
 - Há delays aleatórios entre scrolls para reduzir carga no site.
 - O parser ignora produtos sem nome ou preço e a ingestão marca a execução como `partial` quando alguma oferta não pode ser normalizada.
+- Se a coleta for interrompida por falha de navegação após os retries, a execução é marcada como `partial` e nenhuma oferta ausente é desativada. A CLI retorna código 1 nesse caso.
 - Falhas do coletor são registradas em `scrape_runs` com status `failed`, erro e `finished_at`, e depois relançadas para a CLI retornar código de erro.
 
 ---
@@ -349,6 +350,11 @@ Todas as variáveis são carregadas do `.env` via `pydantic-settings`. Use [`.en
 | `SAVEGNAGO_BASE_URL` | `https://www.savegnago.com.br` | Site alvo. |
 | `SAVEGNAGO_CEP` | `13563-150` | CEP/região monitorada. |
 | `SAVEGNAGO_STORAGE_STATE` | `recon_out/state.json` | Sessão regional do Savegnago. |
+| `SAVEGNAGO_MAX_PAGES` | `50` | Limite de páginas por listagem. |
+| `SAVEGNAGO_PAGE_SIZE` | `24` | Produtos brutos por página; uma página menor encerra a listagem. |
+| `SAVEGNAGO_RESPONSE_TIMEOUT_MS` | `8000` | Espera máxima pela resposta GraphQL de cada página. |
+| `SAVEGNAGO_BLOCK_ASSETS` | `true` | Bloqueia imagens, mídia e fontes durante a coleta. |
+| `SAVEGNAGO_VISIT_SHOWCASE` | `false` | Visita `/promocoes` para descobrir clusters antes das listagens fixas. |
 | `JAUSERVE_BASE_URL` | `https://www.jauserve.com.br` | Site alvo. |
 | `JAUSERVE_STORE_POSTCODES` | `13560-190,13560-462` | CEPs das lojas monitoradas (separados por vírgula). |
 | `API_DEFAULT_LIMIT` | `20` | Limite padrão de paginação. |
@@ -362,7 +368,7 @@ Todas as variáveis são carregadas do `.env` via `pydantic-settings`. Use [`.en
 ## 🧪 Testes
 
 ```bash
-# Suíte completa (102 testes, sem acesso à rede)
+# Suíte completa (121 testes, sem acesso à rede)
 uv run pytest
 
 # Um arquivo específico
