@@ -1,0 +1,72 @@
+[
+  {
+    "pid": "7891234567890",
+    "item_id": "SKU-1001",
+    "name": "Sparkling Water 1.5L",
+    "href": "/7891234567890.html",
+    "image_url": "/dw/image/v2/example/1001.jpg",
+    "current_price": "23.90",
+    "previous_price": "29.90",
+    "promo_tags": ["Oferta", "Cliente Plus", "Oferta"],
+    "offer_messages": ["FRETE GRATIS", "50% OFF"],
+    "offer_details": ["ACIMA R$ 59,90"],
+    "validity": null,
+    "observation": "Preco por Kg"
+  },
+  {
+    "pid": "7890000000001",
+    "item_id": "SKU-1002",
+    "name": "Whole Grain Bread 500g",
+    "href": "/7890000000001.html",
+    "image_url": "https://cdn.example.com/1002.jpg",
+    "current_price": "8.49",
+    "previous_price": null,
+    "promo_tags": ["Especial"],
+    "offer_messages": [],
+    "offer_details": [],
+    "validity": null,
+    "observation": null
+  },
+  {
+    "pid": "2813",
+    "item_id": "PLU-2813",
+    "name": "Fresh Banana Kg",
+    "href": "/2813.html",
+    "image_url": null,
+    "current_price": "6.99",
+    "previous_price": "7.99",
+    "promo_tags": [],
+    "offer_messages": [],
+    "offer_details": [],
+    "validity": null,
+    "observation": "Preco por Kg"
+  },
+  {
+    "pid": "7890000000003",
+    "item_id": "SKU-1003",
+    "name": "",
+    "href": "/7890000000003.html",
+    "image_url": null,
+    "current_price": "4.99",
+    "previous_price": "5.99",
+    "promo_tags": [],
+    "offer_messages": [],
+    "offer_details": [],
+    "validity": null,
+    "observation": null
+  },
+  {
+    "pid": "7891234567890",
+    "item_id": "SKU-1001",
+    "name": "Sparkling Water 1.5L",
+    "href": "/7891234567890.html",
+    "image_url": "/dw/image/v2/example/1001.jpg",
+    "current_price": "23.90",
+    "previous_price": "29.90",
+    "promo_tags": ["Oferta"],
+    "offer_messages": [],
+    "offer_details": [],
+    "validity": null,
+    "observation": null
+  }
+]
