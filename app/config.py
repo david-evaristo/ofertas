@@ -32,6 +32,21 @@ class Settings(BaseSettings):
     savegnago_cep: str = "13563-150"
     savegnago_storage_state: Path = Path("recon_out/state.json")
 
+    jauserve_base_url: str = "https://www.jauserve.com.br"
+    jauserve_store_postcodes: str = "13560-190,13560-462"
+
+    @property
+    def jauserve_postcodes(self) -> list[str]:
+        """Return the configured store postcodes in order, without duplicates."""
+        postcodes: list[str] = []
+        seen: set[str] = set()
+        for part in self.jauserve_store_postcodes.split(","):
+            postcode = part.strip()
+            if postcode and postcode not in seen:
+                seen.add(postcode)
+                postcodes.append(postcode)
+        return postcodes
+
     api_default_limit: int = Field(default=20, ge=1, le=100)
     api_max_limit: int = Field(default=100, ge=1, le=500)
 
