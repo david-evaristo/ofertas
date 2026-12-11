@@ -352,6 +352,32 @@ class _FakeMouse:
         """No-op wheel scroll."""
 
 
+class _FakeRequest:
+    """Minimal Playwright request stub exposing its resource type."""
+
+    def __init__(self, resource_type: str) -> None:
+        """Store the request resource type."""
+        self.resource_type = resource_type
+
+
+class _FakeRoute:
+    """Minimal Playwright route stub recording how it was handled."""
+
+    def __init__(self, resource_type: str) -> None:
+        """Store the request resource type and initialize handling flags."""
+        self.request = _FakeRequest(resource_type)
+        self.aborted = False
+        self.continued = False
+
+    async def abort(self) -> None:
+        """Record that the request was aborted."""
+        self.aborted = True
+
+    async def continue_(self) -> None:
+        """Record that the request was allowed to continue."""
+        self.continued = True
+
+
 class _FakeResponse:
     """Minimal Playwright response stub returning a prebuilt JSON payload."""
 
@@ -514,6 +540,23 @@ async def test_goto_with_retry_raises_after_all_attempts() -> None:
         await collector._goto_with_retry(page, url)  # type: ignore[arg-type]
 
     assert page.attempts[url] == 3
+
+
+async def test_block_heavy_assets_aborts_only_heavy_resources() -> None:
+    """Abort image, media, and font requests while letting others continue."""
+    collector = SavegnagoCollector()
+
+    for resource_type in ("image", "media", "font"):
+        route = _FakeRoute(resource_type)
+        await collector._block_heavy_assets(route)  # type: ignore[arg-type]
+        assert route.aborted is True
+        assert route.continued is False
+
+    for resource_type in ("document", "script", "xhr", "fetch"):
+        route = _FakeRoute(resource_type)
+        await collector._block_heavy_assets(route)  # type: ignore[arg-type]
+        assert route.aborted is False
+        assert route.continued is True
 
 
 async def test_load_listing_page_treats_timeout_as_empty_listing() -> None:

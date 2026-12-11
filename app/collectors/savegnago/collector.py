@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import ClassVar
 from urllib.parse import parse_qs, parse_qsl, urlencode, urljoin, urlparse, urlunparse
 
-from playwright.async_api import BrowserContext, Page, Response, async_playwright
+from playwright.async_api import BrowserContext, Page, Response, Route, async_playwright
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from app.collectors.base import RobotsPolicy, SupermarketCollector
@@ -157,6 +157,9 @@ class SavegnagoCollector(SupermarketCollector):
                     storage_state=str(state_path),
                     viewport={"width": 1366, "height": 900},
                 )
+                if self.settings.savegnago_block_assets:
+                    await context.route("**/*", self._block_heavy_assets)
+                    logger.info("Blocking heavy image, media, and font requests")
                 policy = await self._load_robots(context)
                 page = await context.new_page()
                 return await self._collect_pages(page, policy)
@@ -181,6 +184,13 @@ class SavegnagoCollector(SupermarketCollector):
         policy = RobotsPolicy(await response.text(), self.user_agent)
         logger.info("robots.txt loaded; offer pages will be validated before navigation")
         return policy
+
+    async def _block_heavy_assets(self, route: Route) -> None:
+        """Abort heavy asset requests while allowing the page and its data."""
+        if route.request.resource_type in {"image", "media", "font"}:
+            await route.abort()
+        else:
+            await route.continue_()
 
     async def _collect_pages(
         self, page: Page, policy: RobotsPolicy
