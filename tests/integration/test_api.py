@@ -1,0 +1,241 @@
+"""Integration tests for the read-only REST API."""
+
+from datetime import UTC, datetime
+from decimal import Decimal
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from app.domain.schemas import OfferIn
+from app.persistence.database import get_connection
+from app.persistence.repositories import (
+    ProductRepository,
+    StoreRepository,
+    SupermarketRepository,
+)
+from app.processing.normalizer import make_content_hash, make_dedup_key
+from app.processing.prices import calculate_discount_pct
+
+REGION_KEY = "13563-150"
+SOURCE_URL = "https://www.savegnago.com.br/promocoes"
+VALID_UNTIL = datetime(2027, 12, 11, 16, 46, 43, tzinfo=UTC)
+
+
+def build_offer(
+    *,
+    name: str,
+    external_id: str,
+    brand: str | None,
+    category_name: str,
+    category_slug: str,
+    current_price: str,
+    previous_price: str | None,
+) -> OfferIn:
+    """Build a normalized offer for API tests."""
+    current = Decimal(current_price)
+    previous = None if previous_price is None else Decimal(previous_price)
+    tags = ["Ofertas da Semana"]
+    return OfferIn(
+        supermarket_slug="savegnago",
+        store_region_key=REGION_KEY,
+        external_id=external_id,
+        sku_id=f"sku-{external_id}",
+        name=name,
+        brand=brand,
+        unit="un",
+        category_name=category_name,
+        category_slug=category_slug,
+        dedup_key=make_dedup_key(name, brand, "un"),
+        current_price=current,
+        previous_price=previous,
+        discount_pct=calculate_discount_pct(current, previous),
+        valid_until=VALID_UNTIL,
+        campaign_tags=tags,
+        source_url=SOURCE_URL,
+        content_hash=make_content_hash(current, previous, None, VALID_UNTIL, tags),
+    )
+
+
+def seed_catalog(db_path: Path) -> None:
+    """Seed one supermarket, one store, and two active offers."""
+    with get_connection(db_path) as conn:
+        supermarket_id = SupermarketRepository(conn).upsert(
+            slug="savegnago",
+            name="Savegnago",
+            website="https://www.savegnago.com.br",
+            city="Sao Carlos",
+        )
+        StoreRepository(conn).upsert(
+            supermarket_id=supermarket_id,
+            region_key=REGION_KEY,
+            name="Savegnago Sao Carlos",
+            city="Sao Carlos",
+        )
+        products = ProductRepository(conn)
+        products.upsert_offer(
+            build_offer(
+                name="Feijao carioca 1kg",
+                external_id="100",
+                brand="Broto Legal",
+                category_name="Feijao",
+                category_slug="feijao",
+                current_price="8.79",
+                previous_price="9.49",
+            )
+        )
+        products.upsert_offer(
+            build_offer(
+                name="Arroz branco 5kg",
+                external_id="200",
+                brand="Camil",
+                category_name="Mercearia",
+                category_slug="mercearia",
+                current_price="24.90",
+                previous_price=None,
+            )
+        )
+
+
+def test_health_reports_database_connectivity(client: TestClient) -> None:
+    """Health check succeeds against an initialized database."""
+    response = client.get("/health")
+
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok", "database": "ok"}
+
+
+def test_list_supermarkets_and_stores(client: TestClient, db_path: Path) -> None:
+    """Expose supermarkets and their monitored stores."""
+    seed_catalog(db_path)
+
+    supermarkets = client.get("/supermarkets")
+    assert supermarkets.status_code == 200
+    payload = supermarkets.json()
+    assert payload["total"] == 1
+    assert payload["items"][0]["slug"] == "savegnago"
+
+    stores = client.get("/supermarkets/savegnago/stores")
+    assert stores.status_code == 200
+    store_payload = stores.json()
+    assert store_payload["total"] == 1
+    assert store_payload["items"][0]["region_key"] == REGION_KEY
+
+    missing = client.get("/supermarkets/unknown/stores")
+    assert missing.status_code == 404
+
+
+def test_list_categories_with_offer_counts(client: TestClient, db_path: Path) -> None:
+    """Return categories ordered by name with active offer counts."""
+    seed_catalog(db_path)
+
+    response = client.get("/categories")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["total"] == 2
+    counts = {item["slug"]: item["offer_count"] for item in payload["items"]}
+    assert counts == {"feijao": 1, "mercearia": 1}
+
+
+def test_list_products_with_filters_and_pagination(
+    client: TestClient, db_path: Path
+) -> None:
+    """Filter products by text, category, price, and discount."""
+    seed_catalog(db_path)
+
+    all_products = client.get("/products")
+    assert all_products.status_code == 200
+    assert all_products.json()["total"] == 2
+
+    by_name = client.get("/products", params={"q": "feijao"}).json()
+    assert by_name["total"] == 1
+    assert by_name["items"][0]["name"] == "Feijao carioca 1kg"
+
+    by_category = client.get("/products", params={"category": "mercearia"}).json()
+    assert by_category["total"] == 1
+    assert by_category["items"][0]["brand"] == "Camil"
+
+    by_price = client.get(
+        "/products", params={"min_price": "20", "max_price": "30"}
+    ).json()
+    assert by_price["total"] == 1
+
+    discounted = client.get("/products", params={"only_discounted": "true"}).json()
+    assert discounted["total"] == 1
+    assert discounted["items"][0]["active_offer"]["discount_pct"] is not None
+
+    page = client.get("/products", params={"limit": 1, "offset": 1}).json()
+    assert page["total"] == 2
+    assert page["limit"] == 1
+    assert page["offset"] == 1
+    assert len(page["items"]) == 1
+
+
+def test_product_detail_includes_price_history(
+    client: TestClient, db_path: Path
+) -> None:
+    """Return product details, active offer, and price history."""
+    seed_catalog(db_path)
+    product_id = client.get("/products", params={"q": "feijao"}).json()["items"][0]["id"]
+
+    response = client.get(f"/products/{product_id}")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["active_offer"] is not None
+    assert len(payload["price_history"]) == 1
+    assert Decimal(str(payload["price_history"][0]["current_price"])) == Decimal("8.79")
+
+    assert client.get("/products/9999").status_code == 404
+
+
+def test_list_offers_sorting_and_active_filter(
+    client: TestClient, db_path: Path
+) -> None:
+    """Sort offers by discount or price and filter by active state."""
+    seed_catalog(db_path)
+
+    active = client.get("/offers").json()
+    assert active["total"] == 2
+    assert active["items"][0]["product_name"] == "Feijao carioca 1kg"
+
+    by_price = client.get("/offers", params={"sort": "price_asc"}).json()
+    prices = [Decimal(str(item["current_price"])) for item in by_price["items"]]
+    assert prices == sorted(prices)
+
+    by_category = client.get("/offers", params={"category": "feijao"}).json()
+    assert by_category["total"] == 1
+
+    unknown_sort = client.get("/offers", params={"sort": "unknown"})
+    assert unknown_sort.status_code == 422
+
+
+def test_offer_price_change_deactivates_previous_offer(
+    client: TestClient, db_path: Path
+) -> None:
+    """Expose historical offers after a product price changes."""
+    seed_catalog(db_path)
+    product = client.get("/products", params={"q": "feijao"}).json()["items"][0]
+
+    with get_connection(db_path) as conn:
+        ProductRepository(conn).upsert_offer(
+            build_offer(
+                name="Feijao carioca 1kg",
+                external_id="100",
+                brand="Broto Legal",
+                category_name="Feijao",
+                category_slug="feijao",
+                current_price="7.99",
+                previous_price="8.79",
+            )
+        )
+
+    active = client.get("/offers").json()
+    assert active["total"] == 2
+
+    inactive = client.get("/offers", params={"active": "false"}).json()
+    assert inactive["total"] == 1
+    assert Decimal(str(inactive["items"][0]["current_price"])) == Decimal("8.79")
+
+    history = client.get(f"/products/{product['id']}").json()["price_history"]
+    assert len(history) == 2
