@@ -584,6 +584,7 @@ async def test_collect_pages_stops_when_no_new_items_and_continues_after_failure
         scraper_max_delay_seconds=0.0,
         savegnago_max_pages=10,
         savegnago_page_size=2,
+        savegnago_visit_showcase=True,
     )
     collector = SavegnagoCollector(settings)
     collector.SCROLL_STEPS = 0
@@ -616,6 +617,35 @@ async def test_collect_pages_stops_when_no_new_items_and_continues_after_failure
     ]
     assert "https://www.savegnago.com.br/ofertas-da-semana?page=4" not in page.visited
     assert "https://www.savegnago.com.br/4638?map=productClusterIds" in page.visited
+
+
+async def test_collect_pages_skips_showcase_when_disabled() -> None:
+    """Skip `/promocoes` and its clusters when the showcase visit is disabled."""
+    settings = Settings(
+        scraper_min_delay_seconds=0.0,
+        scraper_max_delay_seconds=0.0,
+        savegnago_page_size=1,
+        savegnago_visit_showcase=False,
+    )
+    collector = SavegnagoCollector(settings)
+    collector.SCROLL_STEPS = 0
+    collector.RETRY_DELAYS_SECONDS = (0.0, 0.0)
+    policy = RobotsPolicy("User-agent: *\nAllow: /", "OffersSaoCarlosBot")
+
+    page = _FakePage(
+        responses_by_url={
+            "https://www.savegnago.com.br/ofertas-da-semana": [_search_payload("1")],
+            "https://www.savegnago.com.br/descontos-save-ganhe": [_search_payload("2")],
+            "https://www.savegnago.com.br/ofertas-exclusivas-online": [_search_payload("3")],
+        },
+        cluster_hrefs=["/4638?map=productClusterIds"],
+    )
+
+    offers = await collector._collect_pages(page, policy)  # type: ignore[arg-type]
+
+    assert [offer.external_id for offer in offers] == ["1", "2", "3"]
+    assert "https://www.savegnago.com.br/promocoes" not in page.visited
+    assert all("productClusterIds" not in url for url in page.visited)
 
 
 async def test_collect_pages_continues_after_fully_duplicated_page() -> None:

@@ -280,6 +280,13 @@ class SavegnagoCollector(SupermarketCollector):
         failures: list[Exception],
     ) -> list[str]:
         """Visit `/promocoes`, capture carousel products, and extract cluster URLs."""
+        if not self.settings.savegnago_visit_showcase:
+            logger.info(
+                "Showcase visit disabled; relying on fixed listing paths: %s",
+                ", ".join(self.LISTING_PATHS),
+            )
+            return []
+
         showcase_url = f"{self.base_url}{self.SHOWCASE_PATH}"
         self.ensure_same_site(showcase_url)
         if not policy.can_fetch(showcase_url):
