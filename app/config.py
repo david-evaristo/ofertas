@@ -1,0 +1,37 @@
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    app_name: str = "Plataforma de Ofertas - São Carlos/SP"
+    app_env: str = "development"
+    log_level: str = "INFO"
+
+    database_path: Path = Path("data/ofertas.db")
+
+    scraper_user_agent: str = "OfertasSaoCarlosBot/0.1 (+contato@exemplo.com.br)"
+    scraper_min_delay_seconds: float = Field(default=2.5, ge=0.0)
+    scraper_max_delay_seconds: float = Field(default=4.5, ge=0.0)
+    scraper_timeout_ms: int = Field(default=30_000, ge=1_000)
+    scraper_headless: bool = True
+
+    savegnago_base_url: str = "https://www.savegnago.com.br"
+    savegnago_cep: str = "13563-150"
+    savegnago_storage_state: Path = Path("recon_out/state.json")
+
+    api_default_limit: int = Field(default=20, ge=1, le=100)
+    api_max_limit: int = Field(default=100, ge=1, le=500)
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    return Settings()

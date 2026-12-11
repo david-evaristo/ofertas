@@ -1,0 +1,157 @@
+from datetime import datetime
+from decimal import Decimal
+from typing import TypeVar
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator
+
+T = TypeVar("T")
+
+
+class RawOffer(BaseModel):
+    """Representação intermediária extraída diretamente pelo coletor antes da normalização."""
+
+    supermarket_slug: str
+    store_region_key: str | None = None
+    external_id: str | None = None
+    sku_id: str | None = None
+    ean: str | None = None
+    name: str
+    description: str | None = None
+    brand: str | None = None
+    unit: str | None = None
+    image_url: str | None = None
+    category_path: list[str] = Field(default_factory=list)
+    raw_current_price: str | float | int | Decimal
+    raw_previous_price: str | float | int | Decimal | None = None
+    valid_from: datetime | None = None
+    valid_until: datetime | None = None
+    campaign_tags: list[str] = Field(default_factory=list)
+    source_url: str
+
+
+class OfferIn(BaseModel):
+    """Dados validados e padronizados prontos para persistência."""
+
+    supermarket_slug: str = Field(min_length=1)
+    store_region_key: str | None = None
+    external_id: str | None = None
+    sku_id: str | None = None
+    ean: str | None = None
+    name: str = Field(min_length=1)
+    description: str | None = None
+    brand: str | None = None
+    unit: str = "un"
+    image_url: str | None = None
+    category_name: str = "Sem Categoria"
+    category_slug: str = "sem-categoria"
+    dedup_key: str = Field(min_length=8)
+    current_price: Decimal = Field(gt=Decimal("0"))
+    previous_price: Decimal | None = Field(default=None, gt=Decimal("0"))
+    discount_pct: Decimal | None = Field(default=None, ge=Decimal("0"), le=Decimal("100"))
+    valid_from: datetime | None = None
+    valid_until: datetime | None = None
+    campaign_tags: list[str] = Field(default_factory=list)
+    source_url: str = Field(min_length=1)
+    content_hash: str = Field(min_length=8)
+
+    @field_validator("previous_price")
+    @classmethod
+    def validate_previous_price(cls, value: Decimal | None, info: ValidationInfo) -> Decimal | None:
+        current = info.data.get("current_price")
+        if value is not None and current is not None and value < current:
+            return None
+        return value
+
+
+class SupermarketOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    slug: str
+    name: str
+    website: str
+    city: str
+
+
+class StoreOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    supermarket_id: int
+    name: str
+    city: str
+    region_key: str
+
+
+class CategoryOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    name: str
+    slug: str
+
+
+class OfferSummaryOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    store_id: int | None = None
+    current_price: Decimal
+    previous_price: Decimal | None = None
+    discount_pct: Decimal | None = None
+    valid_from: datetime | None = None
+    valid_until: datetime | None = None
+    is_active: bool
+    source_url: str
+    collected_at: datetime
+
+
+class ProductOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    supermarket_id: int
+    supermarket_slug: str
+    supermarket_name: str
+    external_id: str | None = None
+    sku_id: str | None = None
+    ean: str | None = None
+    name: str
+    description: str | None = None
+    brand: str | None = None
+    unit: str
+    image_url: str | None = None
+    category: CategoryOut | None = None
+    active_offer: OfferSummaryOut | None = None
+    updated_at: datetime
+
+
+class OfferOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    product_id: int
+    product_name: str
+    brand: str | None = None
+    unit: str
+    image_url: str | None = None
+    category_name: str | None = None
+    category_slug: str | None = None
+    supermarket_slug: str
+    supermarket_name: str
+    store_id: int | None = None
+    current_price: Decimal
+    previous_price: Decimal | None = None
+    discount_pct: Decimal | None = None
+    valid_from: datetime | None = None
+    valid_until: datetime | None = None
+    is_active: bool
+    source_url: str
+    collected_at: datetime
+
+
+class PaginatedResponse[T](BaseModel):
+    items: list[T]
+    total: int
+    limit: int
+    offset: int
