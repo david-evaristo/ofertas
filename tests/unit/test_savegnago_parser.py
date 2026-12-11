@@ -1,5 +1,6 @@
 """Unit tests for the Savegnago parser, collector registry, and robots guard."""
 
+import asyncio
 import json
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -7,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from app.collectors.base import RobotsPolicy, SupermarketCollector
 from app.collectors.registry import CollectorRegistry, get_collector, registry
@@ -363,6 +365,43 @@ class _FakeResponse:
         return self._body
 
 
+class _FakeExpectResponse:
+    """Async context manager stub mirroring `Page.expect_response`."""
+
+    def __init__(self, page: "_FakePage", predicate: Any, timeout: int | None) -> None:
+        """Store the page, predicate, and timeout used by the expectation."""
+        self._page = page
+        self._predicate = predicate
+        self._timeout = timeout
+        self._future: asyncio.Future[_FakeResponse] | None = None
+
+    async def __aenter__(self) -> "_FakeExpectResponse":
+        """Register a waiter resolved by the next matching response."""
+        self._future = asyncio.get_running_loop().create_future()
+        self._page._waiters.append((self._predicate, self._future))
+        return self
+
+    async def __aexit__(self, exc_type: Any, exc: Any, traceback: Any) -> bool:
+        """Raise a timeout when no matching response arrived during the block."""
+        if self._future is not None:
+            waiter = (self._predicate, self._future)
+            if waiter in self._page._waiters:
+                self._page._waiters.remove(waiter)
+        if exc_type is not None:
+            return False
+        if self._future is None or not self._future.done():
+            raise PlaywrightTimeoutError(
+                f"No response matched within {self._timeout}ms"
+            )
+        return False
+
+    @property
+    async def value(self) -> _FakeResponse:
+        """Return the matched response once the block exits."""
+        assert self._future is not None
+        return await self._future
+
+
 class _FakePage:
     """Minimal Playwright page stub simulating navigation and GraphQL responses."""
 
@@ -384,6 +423,7 @@ class _FakePage:
         self._fail_once_urls = fail_once_urls or set()
         self._cluster_hrefs = cluster_hrefs or []
         self._listeners: list[Any] = []
+        self._waiters: list[tuple[Any, asyncio.Future[_FakeResponse]]] = []
 
     def on(self, event: str, callback: Any) -> None:
         """Register a response listener."""
@@ -394,6 +434,12 @@ class _FakePage:
         """Remove a registered response listener."""
         if event == "response" and callback in self._listeners:
             self._listeners.remove(callback)
+
+    def expect_response(
+        self, predicate: Any, timeout: int | None = None
+    ) -> _FakeExpectResponse:
+        """Return a context manager that resolves on the next matching response."""
+        return _FakeExpectResponse(self, predicate, timeout)
 
     async def goto(self, url: str, **_kwargs: Any) -> None:
         """Simulate navigation and emit configured GraphQL responses."""
@@ -410,6 +456,9 @@ class _FakePage:
                 f"https://www.savegnago.com.br/_v/segment/graphql/v1?operationName={op}",
                 body,
             )
+            for predicate, future in list(self._waiters):
+                if not future.done() and predicate(resp):
+                    future.set_result(resp)
             for listener in list(self._listeners):
                 listener(resp)
 
@@ -465,6 +514,24 @@ async def test_goto_with_retry_raises_after_all_attempts() -> None:
         await collector._goto_with_retry(page, url)  # type: ignore[arg-type]
 
     assert page.attempts[url] == 3
+
+
+async def test_load_listing_page_treats_timeout_as_empty_listing() -> None:
+    """Treat a missing product response as an empty listing instead of a failure."""
+    settings = Settings(
+        scraper_min_delay_seconds=0.0,
+        scraper_max_delay_seconds=0.0,
+        savegnago_response_timeout_ms=1_000,
+    )
+    collector = SavegnagoCollector(settings)
+    collector.SCROLL_STEPS = 0
+    url = "https://www.savegnago.com.br/descontos-save-ganhe"
+    page = _FakePage({})
+
+    await collector._load_listing_page(page, url)  # type: ignore[arg-type]
+
+    assert page.visited == [url]
+    assert collector.complete is True
 
 
 async def test_collect_pages_stops_when_no_new_items_and_continues_after_failure() -> None:

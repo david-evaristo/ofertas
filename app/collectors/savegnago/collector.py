@@ -8,6 +8,7 @@ from typing import ClassVar
 from urllib.parse import parse_qs, parse_qsl, urlencode, urljoin, urlparse, urlunparse
 
 from playwright.async_api import BrowserContext, Page, Response, async_playwright
+from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from app.collectors.base import RobotsPolicy, SupermarketCollector
 from app.collectors.registry import registry
@@ -122,7 +123,8 @@ class SavegnagoCollector(SupermarketCollector):
         .map((anchor) => anchor.getAttribute('href') || '')
         .filter((href) => href.length > 0)
     """
-    SCROLL_STEPS: ClassVar[int] = 8
+    SCROLL_STEPS: ClassVar[int] = 3
+    FALLBACK_SCROLL_STEPS: ClassVar[int] = 2
     SCROLL_DELTA_PX: ClassVar[int] = 2500
     RETRY_DELAYS_SECONDS: ClassVar[tuple[float, ...]] = (3.0, 8.0)
 
@@ -340,7 +342,7 @@ class SavegnagoCollector(SupermarketCollector):
 
             before_count = len(collected)
             try:
-                await self._goto_with_retry(page, page_url)
+                await self._load_listing_page(page, page_url)
             except Exception as exc:  # noqa: BLE001 - stop this listing, keep others
                 logger.warning("Failed to load %s: %s", page_url, exc)
                 if page_number == 1:
@@ -348,7 +350,6 @@ class SavegnagoCollector(SupermarketCollector):
                 self.complete = False
                 break
 
-            await self._scroll(page)
             stats = await self._drain_tasks(tasks)
 
             page_raw = sum(item.raw_count for item in stats)
@@ -397,6 +398,29 @@ class SavegnagoCollector(SupermarketCollector):
                 raw_total,
                 records_filtered,
             )
+
+    async def _load_listing_page(self, page: Page, url: str) -> None:
+        """Navigate to a listing page while waiting for its product response.
+
+        When no product response arrives within the configured timeout, a short
+        scroll fallback runs to trigger lazy loading. An empty listing simply
+        yields no response and is reported as such by the caller.
+        """
+        try:
+            async with page.expect_response(
+                lambda response: self._is_products_response(response.url),
+                timeout=self.settings.savegnago_response_timeout_ms,
+            ) as response_info:
+                await self._goto_with_retry(page, url)
+            await response_info.value
+        except PlaywrightTimeoutError:
+            logger.info(
+                "No product response for %s within %dms; scrolling as fallback",
+                url,
+                self.settings.savegnago_response_timeout_ms,
+            )
+            steps = min(self.FALLBACK_SCROLL_STEPS, self.SCROLL_STEPS)
+            await self._scroll(page, steps=steps)
 
     async def _goto_with_retry(self, page: Page, url: str) -> None:
         """Navigate to `url`, retrying transient failures with backoff."""
@@ -473,15 +497,17 @@ class SavegnagoCollector(SupermarketCollector):
             collected[key] = offer
         return stats
 
-    async def _scroll(self, page: Page) -> None:
+    async def _scroll(self, page: Page, *, steps: int | None = None) -> None:
         """Scroll the page to trigger lazy loading of additional products.
 
         Stops early when the page reaches the bottom and its height stops
-        growing, avoiding unnecessary waits on short pages.
+        growing, avoiding unnecessary waits on short pages. `steps` overrides
+        the configured scroll count for fallback use.
         """
+        total_steps = self.SCROLL_STEPS if steps is None else steps
         stable_rounds = 0
         last_height = 0
-        for step in range(1, self.SCROLL_STEPS + 1):
+        for step in range(1, total_steps + 1):
             height = await page.evaluate(
                 "() => Math.max(document.body?.scrollHeight || 0, "
                 "document.documentElement?.scrollHeight || 0)"
@@ -501,7 +527,7 @@ class SavegnagoCollector(SupermarketCollector):
                 logger.debug(
                     "Stopping scroll early at step %d/%d (page height stable at bottom)",
                     step,
-                    self.SCROLL_STEPS,
+                    total_steps,
                 )
                 break
 
@@ -510,7 +536,7 @@ class SavegnagoCollector(SupermarketCollector):
             logger.debug(
                 "Scrolled step %d/%d; waiting %.2fs",
                 step,
-                self.SCROLL_STEPS,
+                total_steps,
                 delay,
             )
             await asyncio.sleep(delay)
