@@ -16,6 +16,7 @@ uv run playwright install chromium
 uv run python -m app.cli init-db
 
 # Coletar e persistir as ofertas do Savegnago (requer recon_out/state.json)
+# Defina LOG_LEVEL=DEBUG no .env para ver o progresso detalhado de cada pagina
 uv run python -m app.cli collect savegnago
 
 # Ver totais do catálogo e últimas execuções

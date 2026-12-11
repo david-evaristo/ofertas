@@ -1,6 +1,7 @@
 """Integration tests for end-to-end ingestion, auditing, and the CLI."""
 
 import json
+import logging
 import sqlite3
 from collections.abc import Iterator
 from decimal import Decimal
@@ -238,6 +239,28 @@ async def test_collector_failure_is_audited_and_reraised(
     assert run.error == "boom"
     assert run.finished_at is not None
     assert count(conn, "products") == 0
+
+
+async def test_run_collection_logs_progress(
+    conn: sqlite3.Connection,
+    settings: Settings,
+    raw_offers: list[RawOffer],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Emit informative progress logs during collection and ingestion."""
+    with caplog.at_level(logging.INFO, logger="app.services.ingestion"):
+        await run_stub_collection(conn, settings, raw_offers)
+
+    messages = [record.getMessage() for record in caplog.records]
+    assert any("Starting collection for savegnago" in message for message in messages)
+    assert any(
+        f"Collected {len(raw_offers)} raw offers" in message for message in messages
+    )
+    assert any("Persisted" in message and "raw offers" in message for message in messages)
+    assert any(
+        "Ingestion finished for savegnago" in message and "status=success" in message
+        for message in messages
+    )
 
 
 def test_scrape_run_repository_rejects_unknown_status(conn: sqlite3.Connection) -> None:
