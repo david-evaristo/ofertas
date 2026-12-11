@@ -1,0 +1,512 @@
+"""Integration tests for catalog repositories and paginated queries."""
+
+import sqlite3
+from collections.abc import Iterator
+from datetime import UTC, datetime
+from decimal import Decimal
+
+import pytest
+
+from app.domain.exceptions import PersistenceError
+from app.domain.schemas import OfferIn
+from app.persistence.database import connect, init_db
+from app.persistence.repositories import (
+    CategoryRepository,
+    OfferRepository,
+    ProductRepository,
+    StoreRepository,
+    SupermarketRepository,
+)
+from app.processing.normalizer import make_content_hash, make_dedup_key
+from app.processing.prices import calculate_discount_pct
+
+REGION_KEY = "13563-150"
+SOURCE_URL = "https://www.savegnago.com.br/promocoes"
+VALID_UNTIL = datetime(2027, 12, 11, 16, 46, 43, tzinfo=UTC)
+
+
+@pytest.fixture
+def conn() -> Iterator[sqlite3.Connection]:
+    """Provide an initialized in-memory database."""
+    connection = connect(":memory:")
+    init_db(connection)
+    try:
+        yield connection
+    finally:
+        connection.close()
+
+
+@pytest.fixture
+def supermarket_id(conn: sqlite3.Connection) -> int:
+    """Seed the Savegnago supermarket and its Sao Carlos store."""
+    repo = SupermarketRepository(conn)
+    return repo.upsert(
+        slug="savegnago",
+        name="Savegnago",
+        website="https://www.savegnago.com.br",
+        city="Sao Carlos",
+    )
+
+
+@pytest.fixture
+def store_id(conn: sqlite3.Connection, supermarket_id: int) -> int:
+    """Seed the monitored CEP-based store."""
+    return StoreRepository(conn).upsert(
+        supermarket_id=supermarket_id,
+        region_key=REGION_KEY,
+        name="Savegnago Sao Carlos",
+        city="Sao Carlos",
+    )
+
+
+def make_offer(
+    *,
+    name: str = "Feijao carioca 1kg",
+    external_id: str | None = "100",
+    brand: str | None = "Broto Legal",
+    unit: str = "un",
+    current_price: Decimal = Decimal("8.79"),
+    previous_price: Decimal | None = Decimal("9.49"),
+    category_name: str = "Feijao",
+    category_slug: str = "feijao",
+    campaign_tags: list[str] | None = None,
+    valid_until: datetime | None = VALID_UNTIL,
+    supermarket_slug: str = "savegnago",
+    store_region_key: str | None = REGION_KEY,
+) -> OfferIn:
+    """Build a valid normalized offer with realistic defaults."""
+    tags = ["Ofertas da Semana"] if campaign_tags is None else campaign_tags
+    dedup_key = make_dedup_key(name, brand, unit)
+    content_hash = make_content_hash(
+        current_price, previous_price, None, valid_until, tags
+    )
+    return OfferIn(
+        supermarket_slug=supermarket_slug,
+        store_region_key=store_region_key,
+        external_id=external_id,
+        sku_id=f"sku-{external_id}" if external_id else None,
+        ean=None,
+        name=name,
+        description=None,
+        brand=brand,
+        unit=unit,
+        image_url=None,
+        category_name=category_name,
+        category_slug=category_slug,
+        dedup_key=dedup_key,
+        current_price=current_price,
+        previous_price=previous_price,
+        discount_pct=calculate_discount_pct(current_price, previous_price),
+        valid_from=None,
+        valid_until=valid_until,
+        campaign_tags=tags,
+        source_url=SOURCE_URL,
+        content_hash=content_hash,
+    )
+
+
+def count(conn: sqlite3.Connection, table: str) -> int:
+    """Return the number of rows in a table."""
+    return int(conn.execute(f"SELECT COUNT(*) AS total FROM {table}").fetchone()["total"])
+
+
+def test_supermarket_store_and_category_upserts_are_idempotent(
+    conn: sqlite3.Connection, supermarket_id: int, store_id: int
+) -> None:
+    """Update existing rows instead of inserting duplicates."""
+    supermarkets = SupermarketRepository(conn)
+    stores = StoreRepository(conn)
+    categories = CategoryRepository(conn)
+
+    same_supermarket_id = supermarkets.upsert(
+        slug="savegnago",
+        name="Savegnago Updated",
+        website="https://www.savegnago.com.br",
+        city="Sao Carlos",
+    )
+    same_store_id = stores.upsert(
+        supermarket_id=supermarket_id,
+        region_key=REGION_KEY,
+        name="Savegnago Centro",
+        city="Sao Carlos",
+    )
+    first_category_id = categories.upsert("Feijao", "feijao")
+    same_category_id = categories.upsert("Feijao Carioca", "feijao")
+
+    assert same_supermarket_id == supermarket_id
+    assert same_store_id == store_id
+    assert first_category_id == same_category_id
+    assert count(conn, "supermarkets") == 1
+    assert count(conn, "stores") == 1
+    assert count(conn, "categories") == 1
+
+    assert supermarkets.get_by_slug("savegnago").name == "Savegnago Updated"  # type: ignore[union-attr]
+    assert stores.get_by_region_key(supermarket_id, REGION_KEY).name == "Savegnago Centro"  # type: ignore[union-attr]
+    assert categories.list_all()[0].name == "Feijao Carioca"
+
+
+def test_upsert_offer_creates_product_offer_and_price_history(
+    conn: sqlite3.Connection, supermarket_id: int, store_id: int
+) -> None:
+    """Persist a new product, its active offer, and the initial price record."""
+    products = ProductRepository(conn)
+
+    result = products.upsert_offer(make_offer())
+
+    assert result.product_created is True
+    assert result.offer_created is True
+    assert result.price_recorded is True
+    assert count(conn, "products") == 1
+    assert count(conn, "offers") == 1
+    assert count(conn, "price_history") == 1
+
+    product = products.get_product(result.product_id)
+    assert product is not None
+    assert product.name == "Feijao carioca 1kg"
+    assert product.supermarket_id == supermarket_id
+    assert product.category is not None
+    assert product.category.slug == "feijao"
+    assert product.active_offer is not None
+    assert product.active_offer.store_id == store_id
+    assert product.active_offer.current_price == Decimal("8.79")
+    assert product.active_offer.discount_pct == Decimal("7.38")
+
+    history = products.list_price_history(result.product_id)
+    assert len(history) == 1
+    assert history[0].current_price == Decimal("8.79")
+
+
+def test_upsert_offer_same_content_only_refreshes_collected_at(
+    conn: sqlite3.Connection, supermarket_id: int, store_id: int
+) -> None:
+    """Refresh an unchanged offer without new rows or history."""
+    products = ProductRepository(conn)
+    offer = make_offer()
+    first = products.upsert_offer(offer)
+    conn.execute(
+        "UPDATE offers SET collected_at = '2000-01-01T00:00:00Z' WHERE id = ?",
+        (first.offer_id,),
+    )
+
+    second = products.upsert_offer(offer)
+
+    assert second.product_id == first.product_id
+    assert second.offer_id == first.offer_id
+    assert second.product_created is False
+    assert second.offer_created is False
+    assert second.price_recorded is False
+    assert count(conn, "offers") == 1
+    assert count(conn, "price_history") == 1
+
+    collected_at = conn.execute(
+        "SELECT collected_at FROM offers WHERE id = ?", (first.offer_id,)
+    ).fetchone()["collected_at"]
+    assert collected_at != "2000-01-01T00:00:00Z"
+
+
+def test_upsert_offer_changed_content_deactivates_previous_and_records_history(
+    conn: sqlite3.Connection, supermarket_id: int, store_id: int
+) -> None:
+    """Replace the active offer and append a price history row when content changes."""
+    products = ProductRepository(conn)
+    first = products.upsert_offer(make_offer())
+    second = products.upsert_offer(
+        make_offer(current_price=Decimal("8.49"), previous_price=Decimal("9.49"))
+    )
+
+    assert second.product_created is False
+    assert second.offer_created is True
+    assert second.price_recorded is True
+    assert count(conn, "products") == 1
+    assert count(conn, "offers") == 2
+    assert count(conn, "price_history") == 2
+
+    old_offer = conn.execute(
+        "SELECT is_active FROM offers WHERE id = ?", (first.offer_id,)
+    ).fetchone()
+    new_offer = conn.execute(
+        "SELECT is_active, current_price FROM offers WHERE id = ?", (second.offer_id,)
+    ).fetchone()
+    assert old_offer["is_active"] == 0
+    assert new_offer["is_active"] == 1
+    assert new_offer["current_price"] == pytest.approx(8.49)
+
+    product = products.get_product(second.product_id)
+    assert product is not None
+    assert product.active_offer is not None
+    assert product.active_offer.current_price == Decimal("8.49")
+
+    history = products.list_price_history(second.product_id)
+    assert [item.current_price for item in history] == [Decimal("8.49"), Decimal("8.79")]
+
+
+def test_upsert_offer_deduplicates_by_key_without_external_id(
+    conn: sqlite3.Connection, supermarket_id: int, store_id: int
+) -> None:
+    """Keep one product when offers share the deduplication key."""
+    products = ProductRepository(conn)
+    first = products.upsert_offer(make_offer(external_id=None))
+    second = products.upsert_offer(make_offer(external_id=None))
+
+    assert first.product_id == second.product_id
+    assert second.product_created is False
+    assert count(conn, "products") == 1
+
+
+def test_upsert_offer_updates_product_by_external_id(
+    conn: sqlite3.Connection, supermarket_id: int, store_id: int
+) -> None:
+    """Reuse the product when the external ID matches even if the name changes."""
+    products = ProductRepository(conn)
+    first = products.upsert_offer(make_offer(name="Feijao carioca 1kg"))
+    second = products.upsert_offer(make_offer(name="Feijao carioca tipo 1 1kg"))
+
+    assert first.product_id == second.product_id
+    assert second.product_created is False
+    assert count(conn, "products") == 1
+    row = conn.execute(
+        "SELECT name FROM products WHERE id = ?", (first.product_id,)
+    ).fetchone()
+    assert row["name"] == "Feijao carioca tipo 1 1kg"
+
+
+def test_upsert_offer_requires_existing_supermarket_and_store(
+    conn: sqlite3.Connection, supermarket_id: int, store_id: int
+) -> None:
+    """Raise a persistence error for unknown supermarket or store."""
+    products = ProductRepository(conn)
+
+    with pytest.raises(PersistenceError):
+        products.upsert_offer(make_offer(supermarket_slug="missing"))
+
+    with pytest.raises(PersistenceError):
+        products.upsert_offer(make_offer(store_region_key="00000-000"))
+
+
+def test_deactivate_missing_offers_scopes_to_supermarket_and_store(
+    conn: sqlite3.Connection, supermarket_id: int, store_id: int
+) -> None:
+    """Deactivate absent offers while preserving seen products and other stores."""
+    products = ProductRepository(conn)
+    first = products.upsert_offer(make_offer(external_id="1", name="Product One"))
+    products.upsert_offer(make_offer(external_id="2", name="Product Two"))
+
+    other_store_id = StoreRepository(conn).upsert(
+        supermarket_id=supermarket_id,
+        region_key="13560-000",
+        name="Savegnago Other",
+        city="Sao Carlos",
+    )
+    third = products.upsert_offer(
+        make_offer(external_id="3", name="Product Three", store_region_key="13560-000")
+    )
+
+    deactivated = products.deactivate_missing_offers(
+        supermarket_id, store_id, [first.product_id]
+    )
+
+    assert deactivated == 1
+    active = conn.execute(
+        "SELECT product_id FROM offers WHERE is_active = 1 ORDER BY product_id"
+    ).fetchall()
+    assert {row["product_id"] for row in active} == {first.product_id, third.product_id}
+
+    deactivated_all = products.deactivate_missing_offers(supermarket_id, store_id, [])
+    assert deactivated_all == 1
+    still_active = conn.execute(
+        "SELECT product_id, store_id FROM offers WHERE is_active = 1"
+    ).fetchall()
+    assert [(row["product_id"], row["store_id"]) for row in still_active] == [
+        (third.product_id, other_store_id)
+    ]
+
+
+def test_list_products_filters_and_pagination(
+    conn: sqlite3.Connection, supermarket_id: int, store_id: int
+) -> None:
+    """Apply search, category, supermarket, price, discount, and pagination filters."""
+    products = ProductRepository(conn)
+    products.upsert_offer(
+        make_offer(
+            name="Arroz Branco 5kg",
+            external_id="10",
+            brand="Camil",
+            category_name="Graos",
+            category_slug="graos",
+            current_price=Decimal("20.00"),
+            previous_price=Decimal("25.00"),
+        )
+    )
+    products.upsert_offer(make_offer(external_id="11"))
+    products.upsert_offer(
+        make_offer(
+            name="Leite Integral 1L",
+            external_id="12",
+            brand="Itambe",
+            category_name="Laticinios",
+            category_slug="laticinios",
+            current_price=Decimal("5.00"),
+            previous_price=None,
+        )
+    )
+
+    other_id = SupermarketRepository(conn).upsert(
+        slug="competitor",
+        name="Competitor",
+        website="https://example.com",
+        city="Sao Carlos",
+    )
+    StoreRepository(conn).upsert(
+        supermarket_id=other_id,
+        region_key=REGION_KEY,
+        name="Competitor Centro",
+        city="Sao Carlos",
+    )
+    products.upsert_offer(
+        make_offer(
+            name="Acucar Refinado 1kg",
+            external_id="20",
+            brand="Uniao",
+            category_name="Mercearia",
+            category_slug="mercearia",
+            current_price=Decimal("4.00"),
+            previous_price=Decimal("5.00"),
+            supermarket_slug="competitor",
+        )
+    )
+
+    assert products.list_products(q="feijao").total == 1
+    assert products.list_products(q="camil").total == 1
+    assert products.list_products(category="graos").total == 1
+    assert products.list_products(supermarket="competitor").total == 1
+    assert products.list_products(min_price=Decimal("5.00"), max_price=Decimal("10.00")).total == 2
+    assert products.list_products(only_discounted=True).total == 3
+
+    page = products.list_products(
+        supermarket="savegnago", limit=2, offset=1
+    )
+    assert page.total == 3
+    assert page.limit == 2
+    assert page.offset == 1
+    assert [item.name for item in page.items] == [
+        "Feijao carioca 1kg",
+        "Leite Integral 1L",
+    ]
+
+    inactive = products.list_products(supermarket="competitor").items[0]
+    assert inactive.active_offer is not None
+
+
+def test_list_products_omits_products_without_active_offer(
+    conn: sqlite3.Connection, supermarket_id: int, store_id: int
+) -> None:
+    """Exclude products once all their offers are inactive."""
+    products = ProductRepository(conn)
+    result = products.upsert_offer(make_offer())
+    products.deactivate_missing_offers(supermarket_id, store_id, [])
+
+    assert products.list_products().total == 0
+    assert products.get_product(result.product_id) is not None
+    product = products.get_product(result.product_id)
+    assert product is not None
+    assert product.active_offer is None
+
+
+def test_list_offers_filters_sorting_and_active_flag(
+    conn: sqlite3.Connection, supermarket_id: int, store_id: int
+) -> None:
+    """Filter offers and order them by discount or by price."""
+    products = ProductRepository(conn)
+    offers = OfferRepository(conn)
+    first = products.upsert_offer(
+        make_offer(
+            name="Arroz Branco 5kg",
+            external_id="10",
+            brand="Camil",
+            category_name="Graos",
+            category_slug="graos",
+            current_price=Decimal("20.00"),
+            previous_price=Decimal("25.00"),
+        )
+    )
+    products.upsert_offer(
+        make_offer(
+            name="Leite Integral 1L",
+            external_id="12",
+            brand="Itambe",
+            category_name="Laticinios",
+            category_slug="laticinios",
+            current_price=Decimal("5.00"),
+            previous_price=None,
+        )
+    )
+    discounted = products.upsert_offer(make_offer())
+
+    by_discount = offers.list_offers(sort="discount_desc")
+    assert [item.product_name for item in by_discount.items] == [
+        "Arroz Branco 5kg",
+        "Feijao carioca 1kg",
+        "Leite Integral 1L",
+    ]
+
+    by_price = offers.list_offers(sort="price_asc")
+    assert [item.current_price for item in by_price.items] == [
+        Decimal("5.00"),
+        Decimal("8.79"),
+        Decimal("20.00"),
+    ]
+
+    assert offers.list_offers(q="camil").total == 1
+    assert offers.list_offers(category="laticinios").total == 1
+    assert offers.list_offers(min_price=Decimal("8.00")).total == 2
+    assert offers.list_offers(max_price=Decimal("5.00")).total == 1
+
+    products.upsert_offer(make_offer(current_price=Decimal("8.49")))
+    active_page = offers.list_offers()
+    inactive_page = offers.list_offers(active=False)
+    assert active_page.total == 3
+    assert inactive_page.total == 1
+    assert inactive_page.items[0].current_price == Decimal("8.79")
+    assert inactive_page.items[0].id == discounted.offer_id
+    assert first.offer_id != discounted.offer_id
+
+
+def test_offer_repository_rejects_unsupported_sort(
+    conn: sqlite3.Connection, supermarket_id: int, store_id: int
+) -> None:
+    """Raise a value error for an unknown ordering key."""
+    with pytest.raises(ValueError):
+        OfferRepository(conn).list_offers(sort="unknown")  # type: ignore[arg-type]
+
+
+def test_list_categories_with_offer_counts(
+    conn: sqlite3.Connection, supermarket_id: int, store_id: int
+) -> None:
+    """Count only active offers linked to each category."""
+    products = ProductRepository(conn)
+    products.upsert_offer(make_offer(external_id="1"))
+    products.upsert_offer(
+        make_offer(
+            external_id="2",
+            name="Arroz Branco 5kg",
+            category_name="Graos",
+            category_slug="graos",
+        )
+    )
+    products.upsert_offer(
+        make_offer(
+            external_id="1",
+            current_price=Decimal("8.49"),
+        )
+    )
+    CategoryRepository(conn).upsert("Sem Ofertas", "sem-ofertas")
+
+    categories = CategoryRepository(conn).list_with_offer_counts()
+    counts = {category.slug: category.offer_count for category in categories}
+
+    assert counts == {"feijao": 1, "graos": 1, "sem-ofertas": 0}
+
+
+def test_get_product_returns_none_for_unknown_id(conn: sqlite3.Connection) -> None:
+    """Return None instead of raising for a missing product."""
+    assert ProductRepository(conn).get_product(999) is None

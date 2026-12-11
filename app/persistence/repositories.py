@@ -1,0 +1,853 @@
+"""Transactional repositories for catalog writes and paginated read queries."""
+
+import json
+import sqlite3
+from collections.abc import Collection, Sequence
+from dataclasses import dataclass
+from datetime import datetime
+from decimal import Decimal
+from typing import Literal
+
+from app.domain.exceptions import PersistenceError
+from app.domain.schemas import (
+    CategoryOut,
+    CategoryWithCountOut,
+    OfferIn,
+    OfferOut,
+    OfferSummaryOut,
+    PaginatedResponse,
+    PriceHistoryOut,
+    ProductOut,
+    StoreOut,
+    SupermarketOut,
+)
+
+OfferSort = Literal["discount_desc", "price_asc"]
+
+_DEFAULT_LIMIT = 20
+_DEFAULT_MAX_LIMIT = 100
+_DEFAULT_HISTORY_LIMIT = 20
+
+_PRODUCT_BASE_FROM = """
+    FROM products p
+    JOIN supermarkets s ON s.id = p.supermarket_id
+    JOIN (
+        SELECT
+            ranked.*
+        FROM (
+            SELECT
+                offers.*,
+                ROW_NUMBER() OVER (
+                    PARTITION BY offers.product_id
+                    ORDER BY offers.current_price ASC, offers.id ASC
+                ) AS offer_rank
+            FROM offers
+            WHERE offers.is_active = 1
+        ) ranked
+        WHERE ranked.offer_rank = 1
+    ) o ON o.product_id = p.id
+    LEFT JOIN categories c ON c.id = p.category_id
+"""
+
+_PRODUCT_SELECT = """
+    SELECT
+        p.id,
+        p.supermarket_id,
+        p.external_id,
+        p.sku_id,
+        p.ean,
+        p.name,
+        p.description,
+        p.brand,
+        p.unit,
+        p.image_url,
+        p.category_id,
+        p.updated_at,
+        s.slug AS supermarket_slug,
+        s.name AS supermarket_name,
+        c.name AS category_name,
+        c.slug AS category_slug,
+        o.id AS offer_id,
+        o.store_id AS offer_store_id,
+        o.current_price AS offer_current_price,
+        o.previous_price AS offer_previous_price,
+        o.discount_pct AS offer_discount_pct,
+        o.valid_from AS offer_valid_from,
+        o.valid_until AS offer_valid_until,
+        o.is_active AS offer_is_active,
+        o.source_url AS offer_source_url,
+        o.collected_at AS offer_collected_at
+    """
+
+_OFFER_BASE_FROM = """
+    FROM offers o
+    JOIN products p ON p.id = o.product_id
+    JOIN supermarkets s ON s.id = p.supermarket_id
+    LEFT JOIN categories c ON c.id = p.category_id
+"""
+
+_OFFER_SELECT = """
+    SELECT
+        o.id,
+        o.product_id,
+        o.store_id,
+        o.current_price,
+        o.previous_price,
+        o.discount_pct,
+        o.valid_from,
+        o.valid_until,
+        o.campaign_tags,
+        o.is_active,
+        o.source_url,
+        o.collected_at,
+        p.name AS product_name,
+        p.brand AS brand,
+        p.unit AS unit,
+        p.image_url AS image_url,
+        c.name AS category_name,
+        c.slug AS category_slug,
+        s.slug AS supermarket_slug,
+        s.name AS supermarket_name
+    """
+
+
+@dataclass(frozen=True)
+class OfferUpsertResult:
+    """Outcome of persisting a single normalized offer."""
+
+    product_id: int
+    offer_id: int
+    product_created: bool
+    offer_created: bool
+    price_recorded: bool
+
+
+def _isoformat(value: datetime | None) -> str | None:
+    """Serialize an optional datetime for storage in a TEXT column."""
+    return None if value is None else value.isoformat()
+
+
+def _decimal(value: object) -> Decimal:
+    """Convert a SQLite REAL value into a rounded `Decimal`."""
+    return Decimal(str(value)).quantize(Decimal("0.01"))
+
+
+def _limit(limit: int, max_limit: int = _DEFAULT_MAX_LIMIT) -> int:
+    """Clamp a page size into the accepted range."""
+    return min(max(1, limit), max_limit)
+
+
+def _offset(offset: int) -> int:
+    """Clamp a page offset to a non-negative value."""
+    return max(0, offset)
+
+
+def _like_pattern(query: str | None) -> str | None:
+    """Build a case-insensitive substring pattern or return None when empty."""
+    if query is None:
+        return None
+    stripped = query.strip()
+    return f"%{stripped}%" if stripped else None
+
+
+def _page(
+    conn: sqlite3.Connection,
+    select_sql: str,
+    count_from_sql: str,
+    where_sql: str,
+    where_params: Sequence[object],
+    order_sql: str,
+    limit: int,
+    offset: int,
+) -> tuple[list[sqlite3.Row], int]:
+    """Execute a filtered page query and return its rows plus the total count."""
+    total = conn.execute(
+        f"SELECT COUNT(*) AS total {count_from_sql} {where_sql}",
+        where_params,
+    ).fetchone()["total"]
+
+    rows = conn.execute(
+        f"{select_sql} {where_sql} {order_sql} LIMIT ? OFFSET ?",
+        (*where_params, limit, offset),
+    ).fetchall()
+    return list(rows), total
+
+
+def _product_from_row(row: sqlite3.Row) -> ProductOut:
+    """Convert a joined product row into a `ProductOut` instance."""
+    category = None
+    if row["category_id"] is not None:
+        category = CategoryOut(
+            id=row["category_id"],
+            name=row["category_name"],
+            slug=row["category_slug"],
+        )
+
+    active_offer = None
+    if row["offer_id"] is not None:
+        active_offer = OfferSummaryOut(
+            id=row["offer_id"],
+            store_id=row["offer_store_id"],
+            current_price=_decimal(row["offer_current_price"]),
+            previous_price=(
+                None
+                if row["offer_previous_price"] is None
+                else _decimal(row["offer_previous_price"])
+            ),
+            discount_pct=(
+                None if row["offer_discount_pct"] is None else _decimal(row["offer_discount_pct"])
+            ),
+            valid_from=row["offer_valid_from"],
+            valid_until=row["offer_valid_until"],
+            is_active=bool(row["offer_is_active"]),
+            source_url=row["offer_source_url"],
+            collected_at=row["offer_collected_at"],
+        )
+
+    return ProductOut(
+        id=row["id"],
+        supermarket_id=row["supermarket_id"],
+        supermarket_slug=row["supermarket_slug"],
+        supermarket_name=row["supermarket_name"],
+        external_id=row["external_id"],
+        sku_id=row["sku_id"],
+        ean=row["ean"],
+        name=row["name"],
+        description=row["description"],
+        brand=row["brand"],
+        unit=row["unit"],
+        image_url=row["image_url"],
+        category=category,
+        active_offer=active_offer,
+        updated_at=row["updated_at"],
+    )
+
+
+def _offer_from_row(row: sqlite3.Row) -> OfferOut:
+    """Convert a joined offer row into an `OfferOut` instance."""
+    return OfferOut(
+        id=row["id"],
+        product_id=row["product_id"],
+        product_name=row["product_name"],
+        brand=row["brand"],
+        unit=row["unit"],
+        image_url=row["image_url"],
+        category_name=row["category_name"],
+        category_slug=row["category_slug"],
+        supermarket_slug=row["supermarket_slug"],
+        supermarket_name=row["supermarket_name"],
+        store_id=row["store_id"],
+        current_price=_decimal(row["current_price"]),
+        previous_price=(
+            None if row["previous_price"] is None else _decimal(row["previous_price"])
+        ),
+        discount_pct=(
+            None if row["discount_pct"] is None else _decimal(row["discount_pct"])
+        ),
+        valid_from=row["valid_from"],
+        valid_until=row["valid_until"],
+        is_active=bool(row["is_active"]),
+        source_url=row["source_url"],
+        collected_at=row["collected_at"],
+    )
+
+
+class SupermarketRepository:
+    """Read and upsert supermarkets."""
+
+    def __init__(self, conn: sqlite3.Connection) -> None:
+        """Store the SQLite connection used by every operation."""
+        self._conn = conn
+
+    def upsert(self, slug: str, name: str, website: str, city: str) -> int:
+        """Insert a supermarket or update the row with the same slug."""
+        row = self._conn.execute(
+            """
+            INSERT INTO supermarkets (slug, name, website, city)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT (slug) DO UPDATE SET
+                name = excluded.name,
+                website = excluded.website,
+                city = excluded.city
+            RETURNING id
+            """,
+            (slug, name, website, city),
+        ).fetchone()
+        return int(row["id"])
+
+    def get_by_slug(self, slug: str) -> SupermarketOut | None:
+        """Return a supermarket by slug, or None when it does not exist."""
+        row = self._conn.execute(
+            "SELECT id, slug, name, website, city FROM supermarkets WHERE slug = ?",
+            (slug,),
+        ).fetchone()
+        return None if row is None else SupermarketOut.model_validate(dict(row))
+
+    def list_all(self) -> list[SupermarketOut]:
+        """Return every supermarket ordered by name."""
+        rows = self._conn.execute(
+            "SELECT id, slug, name, website, city FROM supermarkets ORDER BY name COLLATE NOCASE"
+        ).fetchall()
+        return [SupermarketOut.model_validate(dict(row)) for row in rows]
+
+
+class StoreRepository:
+    """Read and upsert stores (regional CEP-based units)."""
+
+    def __init__(self, conn: sqlite3.Connection) -> None:
+        """Store the SQLite connection used by every operation."""
+        self._conn = conn
+
+    def upsert(
+        self,
+        supermarket_id: int,
+        region_key: str,
+        name: str,
+        city: str,
+    ) -> int:
+        """Insert a store or update the row with the same supermarket and region."""
+        row = self._conn.execute(
+            """
+            INSERT INTO stores (supermarket_id, name, city, region_key)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT (supermarket_id, region_key) DO UPDATE SET
+                name = excluded.name,
+                city = excluded.city
+            RETURNING id
+            """,
+            (supermarket_id, name, city, region_key),
+        ).fetchone()
+        return int(row["id"])
+
+    def get_by_region_key(self, supermarket_id: int, region_key: str) -> StoreOut | None:
+        """Return a store by supermarket and region key, or None when absent."""
+        row = self._conn.execute(
+            """
+            SELECT id, supermarket_id, name, city, region_key
+            FROM stores
+            WHERE supermarket_id = ? AND region_key = ?
+            """,
+            (supermarket_id, region_key),
+        ).fetchone()
+        return None if row is None else StoreOut.model_validate(dict(row))
+
+    def list_by_supermarket(self, supermarket_id: int) -> list[StoreOut]:
+        """Return every store of a supermarket ordered by name."""
+        rows = self._conn.execute(
+            """
+            SELECT id, supermarket_id, name, city, region_key
+            FROM stores
+            WHERE supermarket_id = ?
+            ORDER BY name COLLATE NOCASE
+            """,
+            (supermarket_id,),
+        ).fetchall()
+        return [StoreOut.model_validate(dict(row)) for row in rows]
+
+
+class CategoryRepository:
+    """Read and upsert normalized categories."""
+
+    def __init__(self, conn: sqlite3.Connection) -> None:
+        """Store the SQLite connection used by every operation."""
+        self._conn = conn
+
+    def upsert(self, name: str, slug: str) -> int:
+        """Insert a category or update the row with the same slug."""
+        row = self._conn.execute(
+            """
+            INSERT INTO categories (name, slug)
+            VALUES (?, ?)
+            ON CONFLICT (slug) DO UPDATE SET name = excluded.name
+            RETURNING id
+            """,
+            (name, slug),
+        ).fetchone()
+        return int(row["id"])
+
+    def list_all(self) -> list[CategoryOut]:
+        """Return every category ordered by name."""
+        rows = self._conn.execute(
+            "SELECT id, name, slug FROM categories ORDER BY name COLLATE NOCASE"
+        ).fetchall()
+        return [CategoryOut.model_validate(dict(row)) for row in rows]
+
+    def list_with_offer_counts(self) -> list[CategoryWithCountOut]:
+        """Return categories with the number of active offers linked to each one."""
+        rows = self._conn.execute(
+            """
+            SELECT
+                c.id,
+                c.name,
+                c.slug,
+                COUNT(o.id) AS offer_count
+            FROM categories c
+            LEFT JOIN products p ON p.category_id = c.id
+            LEFT JOIN offers o ON o.product_id = p.id AND o.is_active = 1
+            GROUP BY c.id, c.name, c.slug
+            ORDER BY c.name COLLATE NOCASE
+            """
+        ).fetchall()
+        return [CategoryWithCountOut.model_validate(dict(row)) for row in rows]
+
+
+class ProductRepository:
+    """Persist normalized offers and query products with their active offer."""
+
+    def __init__(self, conn: sqlite3.Connection) -> None:
+        """Store the SQLite connection used by every operation."""
+        self._conn = conn
+
+    def upsert_offer(self, offer: OfferIn) -> OfferUpsertResult:
+        """Persist an offer, keeping one active offer per product and store.
+
+        When the offer content changes, the previous active offer is
+        deactivated, a new active offer is inserted, and a price history row is
+        recorded. Repeated content only refreshes `collected_at`.
+        """
+        supermarket_id = self._resolve_supermarket(offer.supermarket_slug)
+        store_id = self._resolve_store(supermarket_id, offer.store_region_key)
+        category_id = CategoryRepository(self._conn).upsert(
+            offer.category_name, offer.category_slug
+        )
+
+        product_id, product_created = self._upsert_product(
+            supermarket_id, category_id, offer
+        )
+        return self._upsert_offer_row(product_id, store_id, product_created, offer)
+
+    def list_products(
+        self,
+        *,
+        q: str | None = None,
+        category: str | None = None,
+        supermarket: str | None = None,
+        min_price: Decimal | float | None = None,
+        max_price: Decimal | float | None = None,
+        only_discounted: bool = False,
+        limit: int = _DEFAULT_LIMIT,
+        offset: int = 0,
+    ) -> PaginatedResponse[ProductOut]:
+        """Return products that have an active offer, with dynamic filters."""
+        where, params = self._product_filters(
+            q=q,
+            category=category,
+            supermarket=supermarket,
+            min_price=min_price,
+            max_price=max_price,
+            only_discounted=only_discounted,
+        )
+        page_limit = _limit(limit)
+        page_offset = _offset(offset)
+
+        rows, total = _page(
+            self._conn,
+            f"{_PRODUCT_SELECT} {_PRODUCT_BASE_FROM}",
+            _PRODUCT_BASE_FROM,
+            where,
+            params,
+            "ORDER BY p.name COLLATE NOCASE, p.id",
+            page_limit,
+            page_offset,
+        )
+        return PaginatedResponse[ProductOut](
+            items=[_product_from_row(row) for row in rows],
+            total=total,
+            limit=page_limit,
+            offset=page_offset,
+        )
+
+    def get_product(self, product_id: int) -> ProductOut | None:
+        """Return a product with its category and best active offer, if any."""
+        row = self._conn.execute(
+            f"""
+            {_PRODUCT_SELECT}
+            FROM products p
+            JOIN supermarkets s ON s.id = p.supermarket_id
+            LEFT JOIN (
+                SELECT
+                    ranked.*
+                FROM (
+                    SELECT
+                        offers.*,
+                        ROW_NUMBER() OVER (
+                            PARTITION BY offers.product_id
+                            ORDER BY offers.current_price ASC, offers.id ASC
+                        ) AS offer_rank
+                    FROM offers
+                    WHERE offers.is_active = 1
+                ) ranked
+                WHERE ranked.offer_rank = 1
+            ) o ON o.product_id = p.id
+            LEFT JOIN categories c ON c.id = p.category_id
+            WHERE p.id = ?
+            """,
+            (product_id,),
+        ).fetchone()
+        return None if row is None else _product_from_row(row)
+
+    def list_price_history(
+        self, product_id: int, limit: int = _DEFAULT_HISTORY_LIMIT
+    ) -> list[PriceHistoryOut]:
+        """Return the most recent price history rows for a product."""
+        rows = self._conn.execute(
+            """
+            SELECT id, product_id, store_id, current_price, previous_price, collected_at
+            FROM price_history
+            WHERE product_id = ?
+            ORDER BY collected_at DESC, id DESC
+            LIMIT ?
+            """,
+            (product_id, _limit(limit)),
+        ).fetchall()
+        return [
+            PriceHistoryOut(
+                id=row["id"],
+                product_id=row["product_id"],
+                store_id=row["store_id"],
+                current_price=_decimal(row["current_price"]),
+                previous_price=(
+                    None if row["previous_price"] is None else _decimal(row["previous_price"])
+                ),
+                collected_at=row["collected_at"],
+            )
+            for row in rows
+        ]
+
+    def deactivate_missing_offers(
+        self,
+        supermarket_id: int,
+        store_id: int | None,
+        seen_product_ids: Collection[int],
+    ) -> int:
+        """Deactivate active offers absent from a collection run.
+
+        The scope is one supermarket and one store. Passing an empty collection
+        deactivates every active offer in that scope.
+        """
+        params: list[object] = [store_id, supermarket_id]
+        sql = """
+            UPDATE offers
+            SET is_active = 0
+            WHERE is_active = 1
+              AND store_id IS ?
+              AND product_id IN (
+                  SELECT id FROM products WHERE supermarket_id = ?
+              )
+        """
+        if seen_product_ids:
+            placeholders = ", ".join("?" for _ in seen_product_ids)
+            sql += f" AND product_id NOT IN ({placeholders})"
+            params.extend(seen_product_ids)
+
+        cursor = self._conn.execute(sql, params)
+        return cursor.rowcount
+
+    def _resolve_supermarket(self, slug: str) -> int:
+        """Return a supermarket id by slug or raise a persistence error."""
+        row = self._conn.execute(
+            "SELECT id FROM supermarkets WHERE slug = ?", (slug,)
+        ).fetchone()
+        if row is None:
+            raise PersistenceError(f"Supermarket not found: {slug!r}")
+        return int(row["id"])
+
+    def _resolve_store(self, supermarket_id: int, region_key: str | None) -> int | None:
+        """Return the store id for a region key, validating it when provided."""
+        if region_key is None:
+            return None
+
+        row = self._conn.execute(
+            "SELECT id FROM stores WHERE supermarket_id = ? AND region_key = ?",
+            (supermarket_id, region_key),
+        ).fetchone()
+        if row is None:
+            raise PersistenceError(
+                f"Store not found for supermarket {supermarket_id} and region {region_key!r}"
+            )
+        return int(row["id"])
+
+    def _upsert_product(
+        self, supermarket_id: int, category_id: int, offer: OfferIn
+    ) -> tuple[int, bool]:
+        """Insert or update the product and report whether it was created."""
+        product = None
+        if offer.external_id is not None:
+            product = self._conn.execute(
+                """
+                SELECT id, external_id FROM products
+                WHERE supermarket_id = ? AND external_id = ?
+                """,
+                (supermarket_id, offer.external_id),
+            ).fetchone()
+        if product is None:
+            product = self._conn.execute(
+                """
+                SELECT id, external_id FROM products
+                WHERE supermarket_id = ? AND dedup_key = ?
+                """,
+                (supermarket_id, offer.dedup_key),
+            ).fetchone()
+
+        if product is None:
+            row = self._conn.execute(
+                """
+                INSERT INTO products (
+                    supermarket_id, external_id, sku_id, ean, name, description,
+                    brand, unit, image_url, category_id, dedup_key
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                RETURNING id
+                """,
+                (
+                    supermarket_id,
+                    offer.external_id,
+                    offer.sku_id,
+                    offer.ean,
+                    offer.name,
+                    offer.description,
+                    offer.brand,
+                    offer.unit,
+                    offer.image_url,
+                    category_id,
+                    offer.dedup_key,
+                ),
+            ).fetchone()
+            return int(row["id"]), True
+
+        product_id = int(product["id"])
+        external_id = offer.external_id or product["external_id"]
+        if product["external_id"] and offer.external_id not in (None, product["external_id"]):
+            # Keep the existing identifier to avoid colliding with another SKU.
+            external_id = product["external_id"]
+
+        self._conn.execute(
+            """
+            UPDATE products
+            SET external_id = ?,
+                sku_id = ?,
+                ean = ?,
+                name = ?,
+                description = ?,
+                brand = ?,
+                unit = ?,
+                image_url = ?,
+                category_id = ?,
+                updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+            WHERE id = ?
+            """,
+            (
+                external_id,
+                offer.sku_id,
+                offer.ean,
+                offer.name,
+                offer.description,
+                offer.brand,
+                offer.unit,
+                offer.image_url,
+                category_id,
+                product_id,
+            ),
+        )
+        return product_id, False
+
+    def _upsert_offer_row(
+        self,
+        product_id: int,
+        store_id: int | None,
+        product_created: bool,
+        offer: OfferIn,
+    ) -> OfferUpsertResult:
+        """Insert, refresh, or replace the active offer for a product and store."""
+        active = self._conn.execute(
+            """
+            SELECT id, content_hash
+            FROM offers
+            WHERE product_id = ? AND store_id IS ? AND is_active = 1
+            ORDER BY id DESC
+            LIMIT 1
+            """,
+            (product_id, store_id),
+        ).fetchone()
+
+        if active is not None and active["content_hash"] == offer.content_hash:
+            self._conn.execute(
+                """
+                UPDATE offers
+                SET collected_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+                WHERE id = ?
+                """,
+                (active["id"],),
+            )
+            return OfferUpsertResult(
+                product_id=product_id,
+                offer_id=int(active["id"]),
+                product_created=product_created,
+                offer_created=False,
+                price_recorded=False,
+            )
+
+        if active is not None:
+            self._conn.execute(
+                """
+                UPDATE offers
+                SET is_active = 0
+                WHERE product_id = ? AND store_id IS ? AND is_active = 1
+                """,
+                (product_id, store_id),
+            )
+
+        row = self._conn.execute(
+            """
+            INSERT INTO offers (
+                product_id, store_id, current_price, previous_price, discount_pct,
+                valid_from, valid_until, campaign_tags, is_active, source_url, content_hash
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+            RETURNING id
+            """,
+            (
+                product_id,
+                store_id,
+                float(offer.current_price),
+                None if offer.previous_price is None else float(offer.previous_price),
+                None if offer.discount_pct is None else float(offer.discount_pct),
+                _isoformat(offer.valid_from),
+                _isoformat(offer.valid_until),
+                json.dumps(offer.campaign_tags, ensure_ascii=False),
+                offer.source_url,
+                offer.content_hash,
+            ),
+        ).fetchone()
+
+        self._conn.execute(
+            """
+            INSERT INTO price_history (product_id, store_id, current_price, previous_price)
+            VALUES (?, ?, ?, ?)
+            """,
+            (
+                product_id,
+                store_id,
+                float(offer.current_price),
+                None if offer.previous_price is None else float(offer.previous_price),
+            ),
+        )
+
+        return OfferUpsertResult(
+            product_id=product_id,
+            offer_id=int(row["id"]),
+            product_created=product_created,
+            offer_created=True,
+            price_recorded=True,
+        )
+
+    def _product_filters(
+        self,
+        *,
+        q: str | None,
+        category: str | None,
+        supermarket: str | None,
+        min_price: Decimal | float | None,
+        max_price: Decimal | float | None,
+        only_discounted: bool,
+    ) -> tuple[str, list[object]]:
+        """Build the WHERE clause and parameters for product queries."""
+        clauses: list[str] = []
+        params: list[object] = []
+
+        pattern = _like_pattern(q)
+        if pattern is not None:
+            clauses.append("(p.name LIKE ? COLLATE NOCASE OR p.brand LIKE ? COLLATE NOCASE)")
+            params.extend((pattern, pattern))
+        if category:
+            clauses.append("c.slug = ?")
+            params.append(category)
+        if supermarket:
+            clauses.append("s.slug = ?")
+            params.append(supermarket)
+        if min_price is not None:
+            clauses.append("o.current_price >= ?")
+            params.append(float(min_price))
+        if max_price is not None:
+            clauses.append("o.current_price <= ?")
+            params.append(float(max_price))
+        if only_discounted:
+            clauses.append("o.discount_pct IS NOT NULL AND o.discount_pct > 0")
+
+        where = "" if not clauses else "WHERE " + " AND ".join(clauses)
+        return where, params
+
+
+class OfferRepository:
+    """Query offers with dynamic filters, sorting, and pagination."""
+
+    def __init__(self, conn: sqlite3.Connection) -> None:
+        """Store the SQLite connection used by every operation."""
+        self._conn = conn
+
+    def list_offers(
+        self,
+        *,
+        q: str | None = None,
+        category: str | None = None,
+        supermarket: str | None = None,
+        min_price: Decimal | float | None = None,
+        max_price: Decimal | float | None = None,
+        active: bool = True,
+        sort: OfferSort = "discount_desc",
+        limit: int = _DEFAULT_LIMIT,
+        offset: int = 0,
+    ) -> PaginatedResponse[OfferOut]:
+        """Return offers matching the filters, sorted by discount or price."""
+        clauses = ["o.is_active = ?"]
+        params: list[object] = [1 if active else 0]
+
+        pattern = _like_pattern(q)
+        if pattern is not None:
+            clauses.append("(p.name LIKE ? COLLATE NOCASE OR p.brand LIKE ? COLLATE NOCASE)")
+            params.extend((pattern, pattern))
+        if category:
+            clauses.append("c.slug = ?")
+            params.append(category)
+        if supermarket:
+            clauses.append("s.slug = ?")
+            params.append(supermarket)
+        if min_price is not None:
+            clauses.append("o.current_price >= ?")
+            params.append(float(min_price))
+        if max_price is not None:
+            clauses.append("o.current_price <= ?")
+            params.append(float(max_price))
+
+        order = self._order_by(sort)
+        where = "WHERE " + " AND ".join(clauses)
+        page_limit = _limit(limit)
+        page_offset = _offset(offset)
+
+        rows, total = _page(
+            self._conn,
+            f"{_OFFER_SELECT} {_OFFER_BASE_FROM}",
+            _OFFER_BASE_FROM,
+            where,
+            params,
+            order,
+            page_limit,
+            page_offset,
+        )
+        return PaginatedResponse[OfferOut](
+            items=[_offer_from_row(row) for row in rows],
+            total=total,
+            limit=page_limit,
+            offset=page_offset,
+        )
+
+    def _order_by(self, sort: OfferSort) -> str:
+        """Return the SQL ordering clause for a supported sort key."""
+        if sort == "price_asc":
+            return "ORDER BY o.current_price ASC, o.id ASC"
+        if sort == "discount_desc":
+            return (
+                "ORDER BY (o.discount_pct IS NULL) ASC, "
+                "o.discount_pct DESC, o.current_price ASC, o.id ASC"
+            )
+        raise ValueError(f"Unsupported offer sort: {sort!r}")
