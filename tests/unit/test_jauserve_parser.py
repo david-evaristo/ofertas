@@ -119,12 +119,17 @@ def test_parse_tiles_handles_missing_previous_price(
 def test_parse_tiles_sets_ean_only_for_13_digit_pids(
     tiles: list[dict[str, Any]],
 ) -> None:
-    """Treat 13-digit numeric pids as EANs and internal PLUs as non-EANs."""
+    """Treat GTIN-length numeric pids as EANs and internal PLUs as non-EANs."""
     offers = parse_tiles(tiles)
     by_id = {offer.external_id: offer for offer in offers}
 
     assert by_id["7891234567890"].ean == "7891234567890"
     assert by_id["2813"].ean is None
+
+    upc_offers = parse_tiles(
+        [{"pid": "736532813084", "name": "Jam 380g", "current_price": "19.90"}]
+    )
+    assert upc_offers[0].ean == "736532813084"
 
 
 def test_parse_tiles_deduplicates_by_external_id(

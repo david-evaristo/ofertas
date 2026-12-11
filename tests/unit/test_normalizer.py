@@ -12,6 +12,7 @@ from app.processing.normalizer import (
     clean_html,
     make_content_hash,
     make_dedup_key,
+    normalize_ean,
     normalize_offer,
 )
 
@@ -162,3 +163,24 @@ def test_normalize_offer_rejects_empty_name() -> None:
     """Raise `ParserError` when the product name is empty after cleanup."""
     with pytest.raises(ParserError):
         normalize_offer(_raw_offer(name="<p> </p>"))
+
+
+def test_normalize_ean_validates_and_normalizes_gtin() -> None:
+    """Validate GTIN check digits, pad UPC-12, and drop invalid barcodes."""
+    assert normalize_ean("7894000050720") == "7894000050720"
+    assert normalize_ean(" 7894-0000-5072-0 ") == "7894000050720"
+    assert normalize_ean("736532813084") == "0736532813084"
+    assert normalize_ean("78910003") == "78910003"
+    assert normalize_ean("17894000050727") == "17894000050727"
+    assert normalize_ean("0") is None
+    assert normalize_ean("0000000000000") is None
+    assert normalize_ean("2000000000004") is None
+    assert normalize_ean("7894000050721") is None
+    assert normalize_ean("abc") is None
+    assert normalize_ean(None) is None
+
+
+def test_normalize_offer_drops_invalid_ean() -> None:
+    """Convert placeholder EAN values like '0' into None during normalization."""
+    offer = normalize_offer(_raw_offer(ean="0"))
+    assert offer.ean is None

@@ -2,7 +2,7 @@
 
 from datetime import datetime
 from decimal import Decimal
-from typing import TypeVar
+from typing import Literal, TypeVar
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator
 
@@ -188,6 +188,48 @@ class ProductDetailOut(ProductOut):
     """Product details with its recent price history."""
 
     price_history: list[PriceHistoryOut] = Field(default_factory=list)
+
+
+ComparisonMatchType = Literal["ean"]
+
+
+class ComparisonOfferOut(BaseModel):
+    """Best active offer for a product at a single supermarket."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    supermarket_id: int
+    supermarket_slug: str
+    supermarket_name: str
+    product_id: int
+    product_name: str
+    store_id: int | None = None
+    current_price: Decimal
+    previous_price: Decimal | None = None
+    discount_pct: Decimal | None = None
+    valid_from: datetime | None = None
+    valid_until: datetime | None = None
+    source_url: str
+    collected_at: datetime
+
+
+class ProductComparisonOut(BaseModel):
+    """Cross-supermarket price comparison group for a matched product."""
+
+    ean: str | None = None
+    match_type: ComparisonMatchType = "ean"
+    name: str
+    brand: str | None = None
+    unit: str
+    image_url: str | None = None
+    category: CategoryOut | None = None
+    supermarket_count: int
+    min_price: Decimal
+    max_price: Decimal
+    savings_amount: Decimal
+    savings_pct: Decimal
+    best_supermarket_slug: str
+    offers: list[ComparisonOfferOut]
 
 
 class HealthOut(BaseModel):

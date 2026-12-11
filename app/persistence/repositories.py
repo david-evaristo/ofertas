@@ -5,23 +5,26 @@ import sqlite3
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Literal
 
 from app.domain.exceptions import PersistenceError
 from app.domain.schemas import (
     CategoryOut,
     CategoryWithCountOut,
+    ComparisonOfferOut,
     OfferIn,
     OfferOut,
     OfferSummaryOut,
     PaginatedResponse,
     PriceHistoryOut,
+    ProductComparisonOut,
     ProductOut,
     StoreOut,
     SupermarketOut,
 )
 
+ComparisonSort = Literal["savings_pct_desc", "savings_desc", "min_price_asc"]
 OfferSort = Literal["discount_desc", "price_asc"]
 ScrapeRunStatus = Literal["running", "success", "partial", "failed"]
 
@@ -102,6 +105,61 @@ _SCRAPE_RUN_SELECT = """
         r.items_updated,
         r.error
     """
+
+_COMPARISON_BEST_OFFER_CTES = """
+    WITH best_product_offers AS (
+        SELECT ranked.*
+        FROM (
+            SELECT
+                offers.*,
+                ROW_NUMBER() OVER (
+                    PARTITION BY offers.product_id
+                    ORDER BY offers.current_price ASC, offers.id ASC
+                ) AS offer_rank
+            FROM offers
+            WHERE offers.is_active = 1
+        ) ranked
+        WHERE ranked.offer_rank = 1
+    ),
+    best_supermarket_ean AS (
+        SELECT
+            p.id AS product_id,
+            p.supermarket_id,
+            p.ean,
+            p.name,
+            p.brand,
+            p.unit,
+            p.image_url,
+            p.category_id,
+            s.slug AS supermarket_slug,
+            s.name AS supermarket_name,
+            c.name AS category_name,
+            c.slug AS category_slug,
+            o.store_id,
+            o.current_price,
+            o.previous_price,
+            o.discount_pct,
+            o.valid_from,
+            o.valid_until,
+            o.source_url,
+            o.collected_at,
+            ROW_NUMBER() OVER (
+                PARTITION BY p.ean, p.supermarket_id
+                ORDER BY o.current_price ASC, p.id ASC
+            ) AS market_rank
+        FROM products p
+        JOIN supermarkets s ON s.id = p.supermarket_id
+        JOIN best_product_offers o ON o.product_id = p.id
+        LEFT JOIN categories c ON c.id = p.category_id
+        WHERE p.ean IS NOT NULL AND p.ean != ''
+          {supermarket_filter}
+    ),
+    filtered_supermarket_ean AS (
+        SELECT *
+        FROM best_supermarket_ean
+        WHERE market_rank = 1
+    )
+"""
 
 _OFFER_SELECT = """
     SELECT
@@ -287,6 +345,88 @@ def _offer_from_row(row: sqlite3.Row) -> OfferOut:
         is_active=bool(row["is_active"]),
         source_url=row["source_url"],
         collected_at=row["collected_at"],
+    )
+
+
+def _comparison_offer_from_row(row: sqlite3.Row) -> ComparisonOfferOut:
+    """Convert a grouped supermarket-EAN row into a `ComparisonOfferOut`."""
+    return ComparisonOfferOut(
+        supermarket_id=row["supermarket_id"],
+        supermarket_slug=row["supermarket_slug"],
+        supermarket_name=row["supermarket_name"],
+        product_id=row["product_id"],
+        product_name=row["name"],
+        store_id=row["store_id"],
+        current_price=_decimal(row["current_price"]),
+        previous_price=(
+            None if row["previous_price"] is None else _decimal(row["previous_price"])
+        ),
+        discount_pct=(
+            None if row["discount_pct"] is None else _decimal(row["discount_pct"])
+        ),
+        valid_from=row["valid_from"],
+        valid_until=row["valid_until"],
+        source_url=row["source_url"],
+        collected_at=row["collected_at"],
+    )
+
+
+def _build_comparison_group(rows: Sequence[sqlite3.Row]) -> ProductComparisonOut:
+    """Aggregate supermarket rows for one EAN into a `ProductComparisonOut`."""
+    ordered = sorted(
+        rows,
+        key=lambda row: (float(row["current_price"]), str(row["supermarket_slug"])),
+    )
+    representative = min(
+        ordered,
+        key=lambda row: (
+            row["brand"] is None,
+            row["image_url"] is None,
+            float(row["current_price"]),
+            int(row["product_id"]),
+        ),
+    )
+    category_row = next(
+        (row for row in (representative, *ordered) if row["category_id"] is not None),
+        None,
+    )
+    category = (
+        None
+        if category_row is None
+        else CategoryOut(
+            id=category_row["category_id"],
+            name=category_row["category_name"],
+            slug=category_row["category_slug"],
+        )
+    )
+
+    offers = [_comparison_offer_from_row(row) for row in ordered]
+    min_price = offers[0].current_price
+    max_price = offers[-1].current_price
+    savings_amount = (max_price - min_price).quantize(Decimal("0.01"))
+    savings_pct = (
+        Decimal("0.00")
+        if max_price <= min_price
+        else (((max_price - min_price) / max_price) * Decimal("100")).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
+    )
+
+    return ProductComparisonOut(
+        ean=representative["ean"],
+        match_type="ean",
+        name=representative["name"],
+        brand=representative["brand"],
+        unit=representative["unit"],
+        image_url=representative["image_url"],
+        category=category,
+        supermarket_count=len(offers),
+        min_price=min_price,
+        max_price=max_price,
+        savings_amount=savings_amount,
+        savings_pct=savings_pct,
+        best_supermarket_slug=offers[0].supermarket_slug,
+        offers=offers,
     )
 
 
@@ -523,6 +663,178 @@ class ProductRepository:
             (product_id,),
         ).fetchone()
         return None if row is None else _product_from_row(row)
+
+    def list_product_comparisons(
+        self,
+        *,
+        q: str | None = None,
+        category: str | None = None,
+        supermarkets: Sequence[str] | None = None,
+        min_supermarkets: int = 2,
+        sort: ComparisonSort = "savings_pct_desc",
+        limit: int = _DEFAULT_LIMIT,
+        offset: int = 0,
+    ) -> PaginatedResponse[ProductComparisonOut]:
+        """List EAN-matched products with active offers across supermarkets."""
+        clean_supermarkets = [
+            slug.strip() for slug in (supermarkets or ()) if slug and slug.strip()
+        ]
+        supermarket_filter = ""
+        base_params: list[object] = []
+        if clean_supermarkets:
+            placeholders = ", ".join("?" for _ in clean_supermarkets)
+            supermarket_filter = f"AND s.slug IN ({placeholders})"
+            base_params.extend(clean_supermarkets)
+
+        ctes = _COMPARISON_BEST_OFFER_CTES.format(supermarket_filter=supermarket_filter)
+        having_clauses = ["COUNT(*) >= ?"]
+        having_params: list[object] = [max(1, min_supermarkets)]
+
+        pattern = _like_pattern(q)
+        if pattern is not None:
+            exact_query = q.strip() if q else ""
+            having_clauses.append(
+                "MAX(CASE WHEN ("
+                "name LIKE ? COLLATE NOCASE "
+                "OR brand LIKE ? COLLATE NOCASE "
+                "OR ean = ?"
+                ") THEN 1 ELSE 0 END) = 1"
+            )
+            having_params.extend((pattern, pattern, exact_query))
+
+        if category:
+            having_clauses.append(
+                "MAX(CASE WHEN category_slug = ? THEN 1 ELSE 0 END) = 1"
+            )
+            having_params.append(category)
+
+        having_sql = " AND ".join(having_clauses)
+        eligible_cte = f"""
+            {ctes},
+            eligible_eans AS (
+                SELECT
+                    ean,
+                    COUNT(*) AS supermarket_count,
+                    MIN(current_price) AS min_price,
+                    MAX(current_price) AS max_price,
+                    MAX(current_price) - MIN(current_price) AS savings_amount,
+                    CASE
+                        WHEN MAX(current_price) > 0
+                            THEN (
+                                (MAX(current_price) - MIN(current_price)) / MAX(current_price)
+                            ) * 100.0
+                        ELSE 0.0
+                    END AS savings_pct
+                FROM filtered_supermarket_ean
+                GROUP BY ean
+                HAVING {having_sql}
+            )
+        """
+        all_params = [*base_params, *having_params]
+
+        total = self._conn.execute(
+            f"{eligible_cte} SELECT COUNT(*) AS total FROM eligible_eans",
+            all_params,
+        ).fetchone()["total"]
+
+        page_limit = _limit(limit)
+        page_offset = _offset(offset)
+        order_by = {
+            "savings_pct_desc": "savings_pct DESC, savings_amount DESC, min_price ASC, ean ASC",
+            "savings_desc": "savings_amount DESC, savings_pct DESC, min_price ASC, ean ASC",
+            "min_price_asc": "min_price ASC, savings_pct DESC, ean ASC",
+        }[sort]
+
+        ean_rows = self._conn.execute(
+            f"{eligible_cte} SELECT ean FROM eligible_eans ORDER BY {order_by} LIMIT ? OFFSET ?",
+            (*all_params, page_limit, page_offset),
+        ).fetchall()
+        page_eans = [str(row["ean"]) for row in ean_rows]
+        if not page_eans:
+            return PaginatedResponse[ProductComparisonOut](
+                items=[],
+                total=total,
+                limit=page_limit,
+                offset=page_offset,
+            )
+
+        ean_placeholders = ", ".join("?" for _ in page_eans)
+        detail_rows = self._conn.execute(
+            f"""
+            {ctes}
+            SELECT *
+            FROM filtered_supermarket_ean
+            WHERE ean IN ({ean_placeholders})
+            ORDER BY current_price ASC, supermarket_slug ASC
+            """,
+            (*base_params, *page_eans),
+        ).fetchall()
+
+        grouped: dict[str, list[sqlite3.Row]] = {ean: [] for ean in page_eans}
+        for row in detail_rows:
+            grouped[str(row["ean"])].append(row)
+
+        items = [_build_comparison_group(grouped[ean]) for ean in page_eans if grouped[ean]]
+        return PaginatedResponse[ProductComparisonOut](
+            items=items,
+            total=total,
+            limit=page_limit,
+            offset=page_offset,
+        )
+
+    def compare_product(self, product_id: int) -> ProductComparisonOut | None:
+        """Compare a product's active offer against equivalents in other supermarkets."""
+        product = self.get_product(product_id)
+        if product is None or product.active_offer is None:
+            return None
+
+        if not product.ean:
+            offer = ComparisonOfferOut(
+                supermarket_id=product.supermarket_id,
+                supermarket_slug=product.supermarket_slug,
+                supermarket_name=product.supermarket_name,
+                product_id=product.id,
+                product_name=product.name,
+                store_id=product.active_offer.store_id,
+                current_price=product.active_offer.current_price,
+                previous_price=product.active_offer.previous_price,
+                discount_pct=product.active_offer.discount_pct,
+                valid_from=product.active_offer.valid_from,
+                valid_until=product.active_offer.valid_until,
+                source_url=product.active_offer.source_url,
+                collected_at=product.active_offer.collected_at,
+            )
+            return ProductComparisonOut(
+                ean=None,
+                match_type="ean",
+                name=product.name,
+                brand=product.brand,
+                unit=product.unit,
+                image_url=product.image_url,
+                category=product.category,
+                supermarket_count=1,
+                min_price=offer.current_price,
+                max_price=offer.current_price,
+                savings_amount=Decimal("0.00"),
+                savings_pct=Decimal("0.00"),
+                best_supermarket_slug=offer.supermarket_slug,
+                offers=[offer],
+            )
+
+        ctes = _COMPARISON_BEST_OFFER_CTES.format(supermarket_filter="")
+        rows = self._conn.execute(
+            f"""
+            {ctes}
+            SELECT *
+            FROM filtered_supermarket_ean
+            WHERE ean = ?
+            ORDER BY current_price ASC, supermarket_slug ASC
+            """,
+            (product.ean,),
+        ).fetchall()
+        if not rows:
+            return None
+        return _build_comparison_group(rows)
 
     def list_price_history(
         self, product_id: int, limit: int = _DEFAULT_HISTORY_LIMIT
