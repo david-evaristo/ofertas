@@ -193,8 +193,11 @@ class JauServeCollector(SupermarketCollector):
         collected: dict[str, RawOffer] = {}
         url = self.category_url()
         visited: set[str] = set()
+        max_pages = self.settings.jauserve_max_pages
+        started = asyncio.get_running_loop().time()
 
-        for page_number in range(1, self.MAX_PAGES + 1):
+        for page_number in range(1, max_pages + 1):
+            page_started = asyncio.get_running_loop().time()
             self.ensure_same_site(url)
             policy.ensure_allowed(url)
             if url in visited:
@@ -203,8 +206,9 @@ class JauServeCollector(SupermarketCollector):
             visited.add(url)
 
             logger.info(
-                "Visiting Jau Serve page %d for postcode %s: %s",
+                "Visiting Jau Serve page %d/%d for postcode %s: %s",
                 page_number,
+                max_pages,
                 postcode,
                 url,
             )
@@ -231,11 +235,13 @@ class JauServeCollector(SupermarketCollector):
                 collected.setdefault(key, offer)
 
             logger.info(
-                "Page %d yielded %d tiles; %d unique offers so far (%s total)",
+                "Page %d/%d yielded %d tiles; %d unique offers so far (%s total, %.2fs)",
                 page_number,
+                max_pages,
                 len(tiles),
                 len(collected),
                 "unknown" if total is None else total,
+                asyncio.get_running_loop().time() - page_started,
             )
 
             if not tiles:
@@ -257,9 +263,10 @@ class JauServeCollector(SupermarketCollector):
             await self._delay()
 
         logger.info(
-            "Finished Jau Serve postcode %s: %d unique offers",
+            "Finished Jau Serve postcode %s: %d unique offers in %.2fs",
             postcode,
             len(collected),
+            asyncio.get_running_loop().time() - started,
         )
         return list(collected.values())
 

@@ -165,22 +165,41 @@ def ingest_raw_offers(
     runs = ScrapeRunRepository(conn)
     started = monotonic()
 
-    logger.info("Persisting %d raw offers into the catalog", len(raw_offers))
+    logger.info(
+        "Persisting %d raw offers into the catalog (region=%s)",
+        len(raw_offers),
+        store_region_key,
+    )
     seen_product_ids: list[int] = []
+    category_cache: dict[str, int] = {}
+    product_cache: dict[tuple[str, str], int] = {}
     items_new = 0
     items_updated = 0
     parse_errors = 0
+    normalize_seconds = 0.0
+    persist_seconds = 0.0
 
     for index, raw in enumerate(raw_offers, start=1):
         candidate = _apply_region_key(raw, store_region_key)
         try:
+            norm_started = monotonic()
             offer = normalize_offer(candidate)
+            normalize_seconds += monotonic() - norm_started
         except (ParserError, ValidationError) as exc:
             parse_errors += 1
             logger.warning("Skipping invalid offer %r: %s", candidate.name, exc)
             continue
 
-        result = products.upsert_offer(offer)
+        db_started = monotonic()
+        result = products.upsert_offer(
+            offer,
+            supermarket_id=supermarket_id,
+            store_id=store_id,
+            store_id_resolved=True,
+            category_cache=category_cache,
+            product_cache=product_cache,
+        )
+        persist_seconds += monotonic() - db_started
         seen_product_ids.append(result.product_id)
         if result.product_created:
             items_new += 1
@@ -199,11 +218,13 @@ def ingest_raw_offers(
                 parse_errors,
             )
 
+    deactivate_started = monotonic()
     items_deactivated = products.deactivate_missing_offers(
         supermarket_id,
         store_id,
         seen_product_ids,
     )
+    deactivate_seconds = monotonic() - deactivate_started
 
     status: ScrapeRunStatus = "success" if parse_errors == 0 else "partial"
     error = None
@@ -219,17 +240,22 @@ def ingest_raw_offers(
         error=error,
     )
 
+    elapsed = monotonic() - started
     logger.info(
-        "Ingestion finished for %s: status=%s found=%d new=%d updated=%d "
-        "deactivated=%d invalid=%d elapsed=%.2fs",
+        "Ingestion finished for %s (region=%s): status=%s found=%d new=%d updated=%d "
+        "deactivated=%d invalid=%d elapsed=%.2fs normalize=%.2fs persist=%.2fs deactivate=%.2fs",
         supermarket_slug,
+        store_region_key,
         status,
         len(raw_offers),
         items_new,
         items_updated,
         items_deactivated,
         parse_errors,
-        monotonic() - started,
+        elapsed,
+        normalize_seconds,
+        persist_seconds,
+        deactivate_seconds,
     )
 
     return IngestionReport(
@@ -260,8 +286,10 @@ async def run_collection(
     settings = settings or get_settings()
     collector = collector or get_collector(slug, settings)
     region_keys = _region_keys(slug, settings)
+    total_started = monotonic()
 
     logger.info("Starting collection for %s at %s", slug, collector.base_url)
+    catalog_started = monotonic()
     supermarket_id, stores = ensure_catalog_entry(
         conn,
         slug,
@@ -269,10 +297,11 @@ async def run_collection(
         region_keys=region_keys,
     )
     logger.info(
-        "Catalog ready for %s: supermarket_id=%d regions=%s",
+        "Catalog ready for %s: supermarket_id=%d regions=%s elapsed=%.2fs",
         slug,
         supermarket_id,
         [region_key for region_key, _ in stores],
+        monotonic() - catalog_started,
     )
 
     runs = ScrapeRunRepository(conn)
@@ -281,10 +310,20 @@ async def run_collection(
     logger.info("Created scrape run(s): %s", run_ids)
 
     try:
+        collect_started = monotonic()
         raw_offers = await collector.collect()
-        logger.info("Collected %d raw offers from %s", len(raw_offers), slug)
+        collect_seconds = monotonic() - collect_started
+        logger.info(
+            "Collected %d raw offers from %s in %.2fs",
+            len(raw_offers),
+            slug,
+            collect_seconds,
+        )
+
+        group_started = monotonic()
         grouped = _group_offers_by_region(raw_offers, region_keys)
         reports: list[IngestionReport] = []
+        persist_started = monotonic()
         for (region_key, store_id), run_id in zip(stores, run_ids, strict=True):
             reports.append(
                 ingest_raw_offers(
@@ -297,12 +336,29 @@ async def run_collection(
                     run_id=run_id,
                 )
             )
+        persist_seconds = monotonic() - persist_started
         conn.commit()
-        return _merge_reports(slug, region_keys[0], reports)
+        report = _merge_reports(slug, region_keys[0], reports)
+        logger.info(
+            "Collection pipeline finished for %s: status=%s total=%.2fs collect=%.2fs "
+            "group=%.2fs persist=%.2fs",
+            slug,
+            report.status,
+            monotonic() - total_started,
+            collect_seconds,
+            monotonic() - group_started,
+            persist_seconds,
+        )
+        return report
     except Exception as exc:  # noqa: BLE001 - audit any failure before re-raising
         conn.rollback()
         for run_id in run_ids:
             runs.finish(run_id, status="failed", error=str(exc))
         conn.commit()
-        logger.exception("Collection run(s) %s for %s failed", run_ids, slug)
+        logger.exception(
+            "Collection run(s) %s for %s failed after %.2fs",
+            run_ids,
+            slug,
+            monotonic() - total_started,
+        )
         raise
