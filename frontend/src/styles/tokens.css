@@ -1,0 +1,87 @@
+@import "tailwindcss";
+
+@theme {
+  --color-background: #FEF9E7;
+  --color-surface: #FEF9E7;
+  --color-on-surface: #1D1C11;
+  --color-on-surface-variant: #494734;
+
+  --color-surface-container-lowest: #FFFFFF;
+  --color-surface-container-low: #F8F4E2;
+  --color-surface-container-default: #F3EEDC;
+  --color-surface-container-high: #EDE8D7;
+  --color-surface-container-highest: #E7E3D1;
+
+  --color-outline: #7B7861;
+  --color-outline-variant: #CBC7AD;
+
+  --color-primary: #666000;
+  --color-on-primary: #FFFFFF;
+  --color-primary-container: #F8ED43;
+  --color-on-primary-container: #353200;
+
+  --color-secondary: #765846;
+  --color-secondary-container: #FED5BE;
+  --color-on-secondary-container: #432B1B;
+
+  --color-tertiary: #00696B;
+  --color-on-tertiary: #FFFFFF;
+  --color-tertiary-container: #7BFCFF;
+
+  --color-success: #1B6E3A;
+  --color-success-container: #D3F2DC;
+  --color-on-success-container: #0D4722;
+
+  --color-error: #BA1A1A;
+  --color-error-container: #FFDAD6;
+  --color-on-error-container: #93000A;
+
+  --font-display: "Wellfleet", Georgia, serif;
+  --font-sans: "Quicksand", system-ui, -apple-system, sans-serif;
+  --font-mono: "Spline Sans Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 12px;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    background-color: var(--color-surface);
+    color: var(--color-on-surface);
+  }
+
+  :where(a, button, input, select, textarea, summary):focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 2px;
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-mono-tabular {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.material-symbols-outlined {
+  font-variation-settings: "FILL" 0, "wght" 400, "GRAD" 0, "opsz" 24;
+  line-height: 1;
+  user-select: none;
+}
+
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
