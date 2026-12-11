@@ -7,14 +7,17 @@
 - Testar tudo: `uv run pytest`
 - Teste único: `uv run pytest tests/unit/test_schema.py -k test_init_db_creates_expected_tables`
 - Lint: `uv run ruff check .` (largura 100, regras E/F/I/UP/B). Nenhum typechecker configurado.
-- Rodar a API futuramente: `uv run uvicorn app.api.main:app --reload` (o módulo ainda não existe).
-- Coletar futuramente: `uv run python -m app.cli collect savegnago` (o módulo ainda não existe).
+- Rodar a API: `uv run uvicorn app.api.main:app --reload`.
+- Inicializar o banco: `uv run python -m app.cli init-db`.
+- Coletar: `uv run python -m app.cli collect savegnago`.
+- Ver status: `uv run python -m app.cli status`.
 
 ## Estado do projeto
 
 - Roadmap e contrato da API/schema: `docs/plan/plano_completo_do_projeto.md`. Leia antes de construir qualquer fase pendente.
-- Apenas a Fase 1 (Fundação) existe: `app/config.py`, `app/logging_config.py`, `app/domain/`, `app/persistence/{schema.sql,database.py}`, `tests/unit/test_schema.py`.
-- Fases pendentes, na ordem: processamento -> repositórios -> API REST -> coletor Savegnago -> ingestão/CLI. Não invente arquivos fora da estrutura do plano.
+- Fases 1 a 6 concluídas: fundação, processamento, repositórios, API REST, coletor Savegnago e ingestão/CLI. O fluxo completo e o schema estão implementados e testados.
+- `app/services/ingestion.py` orquestra coletor -> normalização -> persistência e audita cada execução em `scrape_runs`; `app/cli.py` expõe `init-db`, `collect <slug>` e `status`.
+- Não invente arquivos fora da estrutura do plano.
 - A arquitetura é unidirecional: coletor -> `RawOffer` -> processamento -> `OfferIn` -> SQLite -> FastAPI somente leitura. A API nunca deve abrir navegador; a coleta roda apenas via CLI.
 
 ## Convenções e armadilhas
@@ -26,7 +29,7 @@
 - `app/domain/schemas.py` e `schema.sql` são a fonte da verdade para formatos de DTO/tabela; mantenha-os em sincronia.
 - Os testes usam SQLite `:memory:`; o `pytest` tem `asyncio_mode = auto` e `pythonpath = ["."]`. Nunca faça testes acessarem a rede.
 - `recon_out/` (ignorado pelo git) contém payloads GraphQL reais capturados do Savegnago e o `state.json` (sessão de CEP). Use-o para montar amostras em `tests/fixtures/`; não versione a saída bruta de reconhecimento.
-- O coletor deve validar toda URL contra o `robots.txt`; o plano exige o pacote `protego`, que ainda **não** está em `pyproject.toml`/`uv.lock` — adicione com `uv add protego` ao implementar o coletor.
+- O coletor deve validar toda URL contra o `robots.txt`; o pacote `protego` já está em `pyproject.toml`/`uv.lock`.
 - O Savegnago é VTEX GraphQL (`operationName=Products`). Campos do payload: `productId`, `items[0].{itemId,ean,measurementUnit,images,sellers}`, `sellers[0].commertialOffer.{Price,ListPrice,PriceValidUntil}` (a grafia do VTEX é `commertialOffer`), `productClusters[].name`, `categories` como array de caminhos. O CEP/região afeta os preços, então as requisições precisam do `state.json` armazenado.
 
 ## Idioma do código
