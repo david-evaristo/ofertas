@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import random
+from dataclasses import dataclass
 from typing import ClassVar
 from urllib.parse import parse_qs, parse_qsl, urlencode, urljoin, urlparse, urlunparse
 
@@ -15,6 +16,39 @@ from app.domain.exceptions import CollectorError, ParserError, RegionNotConfigur
 from app.domain.schemas import RawOffer
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class ResponseStats:
+    """Raw product counts extracted from one intercepted GraphQL response."""
+
+    raw_count: int
+    records_filtered: int | None
+
+
+def count_response_products(payload: object) -> tuple[int, int | None]:
+    """Return the raw product count and `recordsFiltered` from a VTEX payload."""
+    if not isinstance(payload, dict):
+        return 0, None
+
+    body = payload.get("body") if isinstance(payload.get("body"), dict) else payload
+    data = body.get("data")
+    if not isinstance(data, dict):
+        return 0, None
+
+    containers: list[dict[str, object]] = [data]
+    product_search = data.get("productSearch")
+    if isinstance(product_search, dict):
+        containers.insert(0, product_search)
+
+    for container in containers:
+        products = container.get("products")
+        if isinstance(products, list):
+            records_filtered = container.get("recordsFiltered")
+            return len(products), (
+                records_filtered if isinstance(records_filtered, int) else None
+            )
+    return 0, None
 
 
 def build_page_url(url: str, page_number: int) -> str:
@@ -150,7 +184,7 @@ class SavegnagoCollector(SupermarketCollector):
         """Visit the showcase and paginate all allowed offer listings."""
         collected: dict[str, RawOffer] = {}
         failures: list[Exception] = []
-        tasks: set[asyncio.Task[None]] = set()
+        tasks: set[asyncio.Task[ResponseStats | None]] = set()
         response_count = 0
         started = asyncio.get_running_loop().time()
 
@@ -228,7 +262,7 @@ class SavegnagoCollector(SupermarketCollector):
         page: Page,
         policy: RobotsPolicy,
         collected: dict[str, RawOffer],
-        tasks: set[asyncio.Task[None]],
+        tasks: set[asyncio.Task[ResponseStats | None]],
         failures: list[Exception],
     ) -> list[str]:
         """Visit `/promocoes`, capture carousel products, and extract cluster URLs."""
@@ -285,11 +319,15 @@ class SavegnagoCollector(SupermarketCollector):
         listing_url: str,
         policy: RobotsPolicy,
         collected: dict[str, RawOffer],
-        tasks: set[asyncio.Task[None]],
+        tasks: set[asyncio.Task[ResponseStats | None]],
         failures: list[Exception],
     ) -> None:
-        """Paginate a single offer listing until new products stop or max pages is reached."""
+        """Paginate a listing until the last page or max pages is reached."""
         max_pages = self.settings.savegnago_max_pages
+        page_size = self.settings.savegnago_page_size
+        raw_total = 0
+        records_filtered: int | None = None
+
         for page_number in range(1, max_pages + 1):
             page_url = (
                 listing_url
@@ -315,28 +353,64 @@ class SavegnagoCollector(SupermarketCollector):
                 break
 
             await self._scroll(page)
-            await self._drain_tasks(tasks)
+            stats = await self._drain_tasks(tasks)
+
+            page_raw = sum(item.raw_count for item in stats)
+            raw_total += page_raw
+            for item in stats:
+                if item.records_filtered is not None:
+                    records_filtered = item.records_filtered
 
             new_items = len(collected) - before_count
             logger.info(
-                "Listing %s page %d/%d: +%d new offers (total %d)",
+                "Listing %s page %d/%d: raw=%d new=%d (total raw=%d new=%d)",
                 listing_url,
                 page_number,
                 max_pages,
+                page_raw,
                 new_items,
+                raw_total,
                 len(collected),
             )
-            if new_items == 0:
-                logger.info("No new offers on %s; stopping pagination", page_url)
+
+            if page_raw < page_size:
+                logger.info(
+                    "Page %d of %s returned %d/%d raw products; stopping pagination",
+                    page_number,
+                    listing_url,
+                    page_raw,
+                    page_size,
+                )
+                break
+
+            if records_filtered is not None and raw_total >= records_filtered:
+                logger.info(
+                    "Reached recordsFiltered=%d on %s; stopping pagination",
+                    records_filtered,
+                    listing_url,
+                )
                 break
 
             if page_number < max_pages:
                 await asyncio.sleep(self._random_delay())
 
-    async def _drain_tasks(self, tasks: set[asyncio.Task[None]]) -> None:
+        if records_filtered is not None and raw_total != records_filtered:
+            logger.warning(
+                "Listing %s returned %d raw products, diverging from recordsFiltered=%d",
+                listing_url,
+                raw_total,
+                records_filtered,
+            )
+
+    async def _drain_tasks(self, tasks: set[asyncio.Task[object]]) -> list[ResponseStats]:
         """Wait for all pending GraphQL response parsing tasks to finish."""
+        stats: list[ResponseStats] = []
         while tasks:
-            await asyncio.gather(*list(tasks), return_exceptions=True)
+            results = await asyncio.gather(*list(tasks), return_exceptions=True)
+            for result in results:
+                if isinstance(result, ResponseStats):
+                    stats.append(result)
+        return stats
 
     def _random_delay(self) -> float:
         """Return a randomized polite delay within the configured bounds."""
@@ -350,13 +424,16 @@ class SavegnagoCollector(SupermarketCollector):
         response: Response,
         source_url: str,
         collected: dict[str, RawOffer],
-    ) -> None:
+    ) -> ResponseStats | None:
         """Parse an intercepted GraphQL response into the collected mapping."""
         try:
             payload = await response.json()
         except Exception:  # noqa: BLE001 - non-JSON responses are irrelevant
             logger.debug("Ignoring non-JSON response from %s", response.url)
-            return
+            return None
+
+        raw_count, records_filtered = count_response_products(payload)
+        stats = ResponseStats(raw_count=raw_count, records_filtered=records_filtered)
 
         try:
             offers = parse_products(
@@ -367,12 +444,13 @@ class SavegnagoCollector(SupermarketCollector):
             )
         except ParserError as exc:
             logger.warning("Could not parse response from %s: %s", response.url, exc)
-            return
+            return stats
 
         logger.debug("Intercepted %d products from %s", len(offers), response.url)
         for offer in offers:
             key = offer.external_id or f"{offer.name}|{offer.unit or ''}"
             collected[key] = offer
+        return stats
 
     async def _scroll(self, page: Page) -> None:
         """Scroll the page to trigger lazy loading of additional products.

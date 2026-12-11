@@ -13,6 +13,7 @@ from app.collectors.registry import CollectorRegistry, get_collector, registry
 from app.collectors.savegnago.collector import (
     SavegnagoCollector,
     build_page_url,
+    count_response_products,
     extract_cluster_urls,
 )
 from app.collectors.savegnago.parser import parse_products
@@ -286,6 +287,26 @@ def test_extract_cluster_urls_normalizes_deduplicates_and_filters_robots() -> No
     ]
 
 
+def test_count_response_products_reads_raw_count_and_records_filtered() -> None:
+    """Count every raw product and expose `recordsFiltered` when the payload has it."""
+    payload = {
+        "data": {
+            "productSearch": {
+                "recordsFiltered": 244,
+                "products": [{"productId": "1"}, {"productId": "2"}],
+            }
+        }
+    }
+
+    assert count_response_products(payload) == (2, 244)
+    assert count_response_products({"data": {"products": [{"productId": "1"}]}}) == (
+        1,
+        None,
+    )
+    assert count_response_products({"data": {}}) == (0, None)
+    assert count_response_products(None) == (0, None)
+
+
 def test_build_page_url_preserves_query_and_replaces_page() -> None:
     """Build paginated URLs without duplicating `page` or dropping existing params."""
     assert (
@@ -421,6 +442,7 @@ async def test_collect_pages_stops_when_no_new_items_and_continues_after_failure
         scraper_min_delay_seconds=0.0,
         scraper_max_delay_seconds=0.0,
         savegnago_max_pages=10,
+        savegnago_page_size=2,
     )
     collector = SavegnagoCollector(settings)
     collector.SCROLL_STEPS = 0
@@ -454,12 +476,40 @@ async def test_collect_pages_stops_when_no_new_items_and_continues_after_failure
     assert "https://www.savegnago.com.br/4638?map=productClusterIds" in page.visited
 
 
+async def test_collect_pages_continues_after_fully_duplicated_page() -> None:
+    """A page whose products are all duplicates must not stop pagination."""
+    settings = Settings(
+        scraper_min_delay_seconds=0.0,
+        scraper_max_delay_seconds=0.0,
+        savegnago_max_pages=10,
+        savegnago_page_size=2,
+    )
+    collector = SavegnagoCollector(settings)
+    collector.SCROLL_STEPS = 0
+    policy = RobotsPolicy("User-agent: *\nAllow: /", "OffersSaoCarlosBot")
+
+    page = _FakePage(
+        responses_by_url={
+            "https://www.savegnago.com.br/ofertas-da-semana": [_search_payload("1", "2")],
+            "https://www.savegnago.com.br/ofertas-da-semana?page=2": [_search_payload("1", "2")],
+            "https://www.savegnago.com.br/ofertas-da-semana?page=3": [_search_payload("3")],
+        }
+    )
+
+    offers = await collector._collect_pages(page, policy)  # type: ignore[arg-type]
+
+    assert [offer.external_id for offer in offers] == ["1", "2", "3"]
+    assert "https://www.savegnago.com.br/ofertas-da-semana?page=3" in page.visited
+    assert "https://www.savegnago.com.br/ofertas-da-semana?page=4" not in page.visited
+
+
 async def test_collect_pages_respects_savegnago_max_pages() -> None:
     """Stop paginating once `savegnago_max_pages` is reached."""
     settings = Settings(
         scraper_min_delay_seconds=0.0,
         scraper_max_delay_seconds=0.0,
         savegnago_max_pages=2,
+        savegnago_page_size=1,
     )
     collector = SavegnagoCollector(settings)
     collector.SCROLL_STEPS = 0
