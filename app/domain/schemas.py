@@ -100,6 +100,25 @@ class CategoryOut(BaseModel):
     slug: str
 
 
+class CategoryWithCountOut(CategoryOut):
+    """Category row with the number of linked active offers."""
+
+    offer_count: int
+
+
+class PriceHistoryOut(BaseModel):
+    """Point in the price history of a product at a store."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    product_id: int
+    store_id: int | None = None
+    current_price: Decimal
+    previous_price: Decimal | None = None
+    collected_at: datetime
+
+
 class OfferSummaryOut(BaseModel):
     """Compact active-offer summary embedded in product responses."""
 
