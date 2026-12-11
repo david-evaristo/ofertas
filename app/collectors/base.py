@@ -1,0 +1,76 @@
+"""Base collector interface and strict `robots.txt` enforcement."""
+
+from abc import ABC, abstractmethod
+from typing import ClassVar
+from urllib.parse import urljoin, urlparse
+
+from protego import Protego
+
+from app.config import Settings, get_settings
+from app.domain.exceptions import CollectorError, RobotsDisallowedError
+from app.domain.schemas import RawOffer
+
+
+class RobotsPolicy:
+    """Evaluate URLs against a parsed `robots.txt` policy."""
+
+    def __init__(self, content: str, user_agent: str) -> None:
+        """Parse the `robots.txt` content for the given user agent."""
+        try:
+            self._policy = Protego.parse(content)
+        except Exception as exc:  # noqa: BLE001 - normalize parser failures as collector errors
+            raise CollectorError("Could not parse robots.txt") from exc
+
+        self._user_agent = user_agent
+
+    @property
+    def user_agent(self) -> str:
+        """Return the user agent used for the policy evaluation."""
+        return self._user_agent
+
+    def can_fetch(self, url: str) -> bool:
+        """Return whether the configured user agent may fetch the URL."""
+        return self._policy.can_fetch(url, self._user_agent)
+
+    def ensure_allowed(self, url: str) -> None:
+        """Raise `RobotsDisallowedError` when the URL is disallowed."""
+        if not self.can_fetch(url):
+            raise RobotsDisallowedError(f"robots.txt disallows {url!r}")
+
+
+class SupermarketCollector(ABC):
+    """Abstract interface implemented by every supermarket collector."""
+
+    slug: ClassVar[str]
+
+    def __init__(self, settings: Settings | None = None) -> None:
+        """Store the settings used for the collection run."""
+        self.settings = settings or get_settings()
+
+    @property
+    @abstractmethod
+    def base_url(self) -> str:
+        """Return the site root used by the collector."""
+
+    @property
+    def user_agent(self) -> str:
+        """Return the configured scraping user agent."""
+        return self.settings.scraper_user_agent
+
+    @property
+    def robots_url(self) -> str:
+        """Return the absolute `robots.txt` URL for the collector's site."""
+        return urljoin(f"{self.base_url.rstrip('/')}/", "robots.txt")
+
+    def ensure_same_site(self, url: str) -> None:
+        """Reject URLs that do not belong to the collector's host."""
+        expected_host = urlparse(self.base_url).netloc
+        actual_host = urlparse(url).netloc
+        if actual_host != expected_host:
+            raise CollectorError(
+                f"Refusing to fetch URL outside {expected_host!r}: {url!r}"
+            )
+
+    @abstractmethod
+    async def collect(self) -> list[RawOffer]:
+        """Run the collection and return the raw offers found."""
