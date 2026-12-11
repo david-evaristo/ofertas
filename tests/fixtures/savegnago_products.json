@@ -1,0 +1,2221 @@
+{
+  "data": {
+    "products": [
+      {
+        "advertisement": null,
+        "cacheId": "sp-8917",
+        "productId": "8917",
+        "description": "<p><strong>Feijão Carioca</strong> - versátil, macio e saboroso para o cotidiano. No Savegnago você encontra qualidade acessível para o seu prato diário.</p><ul><li><strong>Praticidade</strong> para preparos rápidos e nutritivos no dia a dia.</li><li><strong>Textura macia</strong> que deixa o prato cremoso e agradável.</li><li><strong>Versatilidade</strong> em diversas receitas: arroz, cozidos, saladas e purês.</li><li><strong>Qualidade consistente</strong> com sabor tradicional que toda família gosta.</li></ul><p>Escolha de consumo diário que entrega qualidade estável, sabor autêntico e praticidade. Prepare refeições rápidas, com sabor tradicional, usando esse grão como base. Aproveite as ofertas no Savegnago e leve já para casa. <strong>Compre agora</strong> e garanta sabor e economia na sua mesa.</p><h3>Ficha Técnica</h3><p><strong>Marca:</strong> Broto Legal</p><p><strong>Peso:</strong> 1 kg</p><p><strong>Embalagem:</strong> Saco selado</p><p><strong>Conservação:</strong> Armazenar em local seco</p><p><strong>Tipo de Feijão:</strong> Carioca</p><p><strong>Alergênicos/Glúten:</strong> verificar a embalagem do produto para informações atualizadas.</p>",
+        "productName": "Feijão carioca Broto Legal 1kg",
+        "productReference": "8917",
+        "linkText": "feijao-carioca-broto-legal-1kg",
+        "brand": "BROTO LEGAL",
+        "brandId": 410,
+        "link": "/feijao-carioca-broto-legal-1kg/p",
+        "categories": [
+          "/Mercearia/Grãos E Cereais/Feijão/",
+          "/Mercearia/Grãos E Cereais/",
+          "/Mercearia/"
+        ],
+        "categoryId": "15426",
+        "releaseDate": "1796774400000",
+        "priceRange": {
+          "sellingPrice": {
+            "highPrice": 8.79,
+            "lowPrice": 8.79,
+            "__typename": "PriceRange"
+          },
+          "listPrice": {
+            "highPrice": 9.49,
+            "lowPrice": 9.49,
+            "__typename": "PriceRange"
+          },
+          "__typename": "ProductPriceRange"
+        },
+        "specificationGroups": [
+          {
+            "name": "Limitador de quantidade",
+            "originalName": "Limitador de quantidade",
+            "specifications": [
+              {
+                "name": "Limitador de quantidade",
+                "originalName": "Limitador de quantidade",
+                "values": [
+                  "6"
+                ],
+                "__typename": "SpecificationGroupProperty"
+              },
+              {
+                "name": "Início",
+                "originalName": "Início",
+                "values": [
+                  "25/07/2025"
+                ],
+                "__typename": "SpecificationGroupProperty"
+              },
+              {
+                "name": "Fim",
+                "originalName": "Fim",
+                "values": [
+                  "27/07/2025"
+                ],
+                "__typename": "SpecificationGroupProperty"
+              }
+            ],
+            "__typename": "SpecificationGroup"
+          },
+          {
+            "name": "Múltiplos Produtos",
+            "originalName": "Múltiplos Produtos",
+            "specifications": [
+              {
+                "name": "Multiplicação 1",
+                "originalName": "Multiplicação 1",
+                "values": [
+                  "3"
+                ],
+                "__typename": "SpecificationGroupProperty"
+              },
+              {
+                "name": "Multiplicação 2",
+                "originalName": "Multiplicação 2",
+                "values": [
+                  "6"
+                ],
+                "__typename": "SpecificationGroupProperty"
+              },
+              {
+                "name": "Multiplicação 3",
+                "originalName": "Multiplicação 3",
+                "values": [
+                  "9"
+                ],
+                "__typename": "SpecificationGroupProperty"
+              }
+            ],
+            "__typename": "SpecificationGroup"
+          },
+          {
+            "name": "allSpecifications",
+            "originalName": "allSpecifications",
+            "specifications": [
+              {
+                "name": "Limitador de quantidade",
+                "originalName": "Limitador de quantidade",
+                "values": [
+                  "6"
+                ],
+                "__typename": "SpecificationGroupProperty"
+              },
+              {
+                "name": "Multiplicação 3",
+                "originalName": "Multiplicação 3",
+                "values": [
+                  "9"
+                ],
+                "__typename": "SpecificationGroupProperty"
+              },
+              {
+                "name": "Início",
+                "originalName": "Início",
+                "values": [
+                  "25/07/2025"
+                ],
+                "__typename": "SpecificationGroupProperty"
+              },
+              {
+                "name": "Multiplicação 2",
+                "originalName": "Multiplicação 2",
+                "values": [
+                  "6"
+                ],
+                "__typename": "SpecificationGroupProperty"
+              },
+              {
+                "name": "Multiplicação 1",
+                "originalName": "Multiplicação 1",
+                "values": [
+                  "3"
+                ],
+                "__typename": "SpecificationGroupProperty"
+              },
+              {
+                "name": "Fim",
+                "originalName": "Fim",
+                "values": [
+                  "27/07/2025"
+                ],
+                "__typename": "SpecificationGroupProperty"
+              }
+            ],
+            "__typename": "SpecificationGroup"
+          }
+        ],
+        "skuSpecifications": [],
+        "productClusters": [
+          {
+            "id": "472",
+            "name": "selecao produtos",
+            "__typename": "ProductClusters"
+          },
+          {
+            "id": "863",
+            "name": "todos os produtos",
+            "__typename": "ProductClusters"
+          },
+          {
+            "id": "4638",
+            "name": "Ofertas da Semana 🤑  - Quinta a Sábado",
+            "__typename": "ProductClusters"
+          },
+          {
+            "id": "5239",
+            "name": "Ofertas Nosso Cartão 💳",
+            "__typename": "ProductClusters"
+          },
+          {
+            "id": "5742",
+            "name": "Ofertas Box Quarta-feira",
+            "__typename": "ProductClusters"
+          },
+          {
+            "id": "6347",
+            "name": "Acompanhamentos",
+            "__typename": "ProductClusters"
+          },
+          {
+            "id": "8417",
+            "name": "Campanha de Final de Ano",
+            "__typename": "ProductClusters"
+          },
+          {
+            "id": "8418",
+            "name": "Todos os produtos",
+            "__typename": "ProductClusters"
+          }
+        ],
+        "clusterHighlights": [],
+        "properties": [
+          {
+            "name": "Limitador de quantidade",
+            "values": [
+              "6"
+            ],
+            "__typename": "Property"
+          },
+          {
+            "name": "Multiplicação 3",
+            "values": [
+              "9"
+            ],
+            "__typename": "Property"
+          },
+          {
+            "name": "Início",
+            "values": [
+              "25/07/2025"
+            ],
+            "__typename": "Property"
+          },
+          {
+            "name": "Multiplicação 2",
+            "values": [
+              "6"
+            ],
+            "__typename": "Property"
+          },
+          {
+            "name": "Multiplicação 1",
+            "values": [
+              "3"
+            ],
+            "__typename": "Property"
+          },
+          {
+            "name": "Fim",
+            "values": [
+              "27/07/2025"
+            ],
+            "__typename": "Property"
+          }
+        ],
+        "items": [
+          {
+            "itemId": "5512",
+            "name": "Feijão carioca Broto Legal 1kg",
+            "nameComplete": "Feijão carioca Broto Legal 1kg",
+            "complementName": "FEIJAO BR LEGAL",
+            "ean": "7896200115346",
+            "variations": [],
+            "referenceId": [
+              {
+                "Key": "RefId",
+                "Value": "P8917E1",
+                "__typename": "Reference"
+              }
+            ],
+            "measurementUnit": "un",
+            "unitMultiplier": 1,
+            "images": [
+              {
+                "cacheId": "397244",
+                "imageId": "397244",
+                "imageLabel": "",
+                "imageTag": "",
+                "imageUrl": "https://savegnagoio.vtexassets.com/arquivos/ids/397244/FeijaoCariocaBrotoLegal1kg1.jpg?v=638271049159970000",
+                "imageText": "FEIJAO-CARIOCA-BROTO-LEGAL-1KG",
+                "__typename": "Image"
+              }
+            ],
+            "attributes": [],
+            "sellers": [
+              {
+                "sellerId": "1",
+                "sellerName": "SUPERMERCADO SAVEGNAGO",
+                "sellerDefault": true,
+                "commertialOffer": {
+                  "discountHighlights": [],
+                  "teasers": [],
+                  "Price": 8.79,
+                  "ListPrice": 9.49,
+                  "Tax": 0,
+                  "taxPercentage": 0,
+                  "spotPrice": 8.79,
+                  "PriceWithoutDiscount": 8.79,
+                  "RewardValue": 0,
+                  "PriceValidUntil": "2027-12-11T16:46:43Z",
+                  "AvailableQuantity": 10000,
+                  "priceToken": "eyJhbGciOiJFUzI1NiIsImtpZCI6IjE1NmFkMzc4LWUzMmItNDc2NC1hZmNmLWUwZDgyZjQxODgzMCIsInR5cCI6IkpXVCJ9.eyJkYXRhIjp7ImFjY291bnROYW1lIjoic2F2ZWduYWdvaW8iLCJpZCI6IjU1MTIiLCJwcmljZSI6ODc5LCJwcmljZVdpdGhvdXREaXNjb3VudCI6ODc5LCJzYWxlc0NoYW5uZWwiOiIxIiwic2VsbGVyIjoiMSJ9LCJleHAiOjE3OTcwMDk3NDAsImlhdCI6MTc5NzAwNzk0MCwianRpIjoiNWM2YTQ5MWItODA2Zi00YzVlLWJhYWItNzJkZmYyZmFjNDAzIiwiaXNzIjoic2Vzc2lvbi9kYXRhLXNpZ25lciJ9.H92sqJPXlUU7qtprMqD0VjhYGj2poAY0LhOZ-ZLVQCodOAXKOCA8FvCtX8FvAHhh4SLWs52MWmNj_BAIszUn4g",
+                  "Installments": [
+                    {
+                      "Value": 2.93,
+                      "InterestRate": 0,
+                      "TotalValuePlusInterestRate": 8.79,
+                      "NumberOfInstallments": 3,
+                      "Name": "Nosso Cartão - Crédito em até 03 vezes sem juros 3 vezes sem juros",
+                      "PaymentSystemName": "Nosso Cartão - Crédito em até 03 vezes sem juros",
+                      "__typename": "Installment"
+                    }
+                  ],
+                  "__typename": "Offer"
+                },
+                "__typename": "Seller"
+              }
+            ],
+            "__typename": "SKU"
+          }
+        ],
+        "rule": null,
+        "__typename": "Product"
+      },
+      {
+        "advertisement": null,
+        "cacheId": "sp-143101",
+        "productId": "143101",
+        "description": "<p>No Savegnago você encontra <strong>Maionese Hellmann's Tradicional 600g</strong>, cremosidade para o dia a dia com menor gordura.</p><ul><li>Versatilidade para sanduíches, saladas e molhos.</li><li>Sabor suave que agrada a todos.</li><li>Textura cremosa que realça preparos.</li><li>Menor gordura para dieta equilibrada.</li></ul><p>Ao escolher Hellmann's Tradicional, você investe em sabor autêntico com leveza para o dia a dia. A cremosa textura realça pratos sem pesar, tornando sanduíches mais suculentos, saladas mais gostosas e molhos mais suaves. Use na preparação, guarde na geladeira e tenha pronta a base perfeita para diversas receitas. Adicione ao carrinho agora e aproveite a praticidade de ter uma maionese de qualidade em casa. Ofertas especiais disponíveis no Savegnago.</p><h3>Ficha Técnica</h3><p><strong>Marca:</strong> Hellmann's</p><p><strong>Produto:</strong> Maionese Tradicional Pague 500g Leve 600g</p><p><strong>Conteúdo:</strong> 600 g</p><p><strong>Alérgenos:</strong> Ovo, Soja</p>",
+        "productName": "Maionese Hellmann's Tradicional 600gr",
+        "productReference": "143101",
+        "linkText": "maionese-hellmanns-tradicional-leve-600-pague-500g",
+        "brand": "HELLMANNS",
+        "brandId": 75,
+        "link": "/maionese-hellmanns-tradicional-leve-600-pague-500g/p",
+        "categories": [
+          "/Mercearia/Maionese, Mostarda, Ketch/Maionese/",
+          "/Mercearia/Maionese, Mostarda, Ketch/",
+          "/Mercearia/"
+        ],
+        "categoryId": "15418",
+        "releaseDate": "1791244800000",
+        "priceRange": {
+          "sellingPrice": {
+            "highPrice": 10.9,
+            "lowPrice": 10.9,
+            "__typename": "PriceRange"
+          },
+          "listPrice": {
+            "highPrice": 12.9,
+            "lowPrice": 12.9,
+            "__typename": "PriceRange"
+          },
+          "__typename": "ProductPriceRange"
+        },
+        "specificationGroups": [
+          {
+            "name": "Limitador de quantidade",
+            "originalName": "Limitador de quantidade",
+            "specifications": [
+              {
+                "name": "Limitador de quantidade",
+                "originalName": "Limitador de quantidade",
+                "values": [
+                  "4"
+                ],
+                "__typename": "SpecificationGroupProperty"
+              },
+              {
+                "name": "Início",
+                "originalName": "Início",
+                "values": [
+                  "29/10/2026"
+                ],
+                "__typename": "SpecificationGroupProperty"
+              },
+              {
+                "name": "Fim",
+                "originalName": "Fim",
+                "values": [
+                  "01/11/2026"
+                ],
+                "__typename": "SpecificationGroupProperty"
+              }
+            ],
+            "__typename": "SpecificationGroup"
+          },
+          {
+            "name": "Múltiplos Produtos",
+            "originalName": "Múltiplos Produtos",
+            "specifications": [
+              {
+                "name": "Multiplicação 1",
+                "originalName": "Multiplicação 1",
+                "values": [
+                  "2"
+                ],
+                "__typename": "SpecificationGroupProperty"
+              },
+              {
+                "name": "Multiplicação 2",
+                "originalName": "Multiplicação 2",
+                "values": [
+                  "4"
+                ],
+                "__typename": "SpecificationGroupProperty"
+              },
+              {
+                "name": "Multiplicação 3",
+                "originalName": "Multiplicação 3",
+                "values": [
+                  "8"
+                ],
+                "__typename": "SpecificationGroupProperty"
+              }
+            ],
+            "__typename": "SpecificationGroup"
+          },
+          {
+            "name": "Mercado Livre",
+            "originalName": "Mercado Livre",
+            "specifications": [
+              {
+                "name": "Sabor",
+                "originalName": "Sabor",
+                "values": [
+                  "Sem Sabor"
+                ],
+                "__typename": "SpecificationGroupProperty"
+              }
+            ],
+            "__typename": "SpecificationGroup"
+          },
+          {
+            "name": "allSpecifications",
+            "originalName": "allSpecifications",
+            "specifications": [
+              {
+                "name": "Multiplicação 1",
+                "originalName": "Multiplicação 1",
+                "values": [
+                  "2"
+                ],
+                "__typename": "SpecificationGroupProperty"
+              },
+              {
+                "name": "Início",
+                "originalName": "Início",
+                "values": [
+                  "29/10/2026"
+                ],
+                "__typename": "SpecificationGroupProperty"
+              },
+              {
+                "name": "Multiplicação 2",
+                "originalName": "Multiplicação 2",
+                "values": [
+                  "4"
+                ],
+                "__typename": "SpecificationGroupProperty"
+              },
+              {
+                "name": "Sabor",
+                "originalName": "Sabor",
+                "values": [
+                  "Sem Sabor"
+                ],
+                "__typename": "SpecificationGroupProperty"
+              },
+              {
+                "name": "Multiplicação 3",
+                "originalName": "Multiplicação 3",
+                "values": [
+                  "8"
+                ],
+                "__typename": "SpecificationGroupProperty"
+              },
+              {
+                "name": "Limitador de quantidade",
+                "originalName": "Limitador de quantidade",
+                "values": [
+                  "4"
+                ],
+                "__typename": "SpecificationGroupProperty"
+              },
+              {
+                "name": "Fim",
+                "originalName": "Fim",
+                "values": [
+                  "01/11/2026"
+                ],
+                "__typename": "SpecificationGroupProperty"
+              }
+            ],
+            "__typename": "SpecificationGroup"
+          }
+        ],
+        "skuSpecifications": [],
+        "productClusters": [
+          {
+            "id": "472",
+            "name": "selecao produtos",
+            "__typename": "ProductClusters"
+          },
+          {
+            "id": "863",
+            "name": "todos os produtos",
+            "__typename": "ProductClusters"
+          },
+          {
+            "id": "3828",
+            "name": "Cidade Monte Alto",
+            "__typename": "ProductClusters"
+          },
+          {
+            "id": "4571",
+            "name": "50%OFF na segunda unidades em produtos selecionados da marca Ola",
+            "__typename": "ProductClusters"
+          },
+          {
+            "id": "4638",
+            "name": "Ofertas da Semana 🤑  - Quinta a Sábado",
+            "__typename": "ProductClusters"
+          },
+          {
+            "id": "4910",
+            "name": "Promoções",
+            "__typename": "ProductClusters"
+          },
+          {
+            "id": "5239",
+            "name": "Ofertas Nosso Cartão 💳",
+            "__typename": "ProductClusters"
+          },
+          {
+            "id": "5242",
+            "name": "De Olho na Oferta 👀",
+            "__typename": "ProductClusters"
+          },
+          {
+            "id": "5541",
+            "name": "Sabores que Transformam: O Toque Perfeito para Suas Receitas",
+            "__typename": "ProductClusters"
+          },
+          {
+            "id": "5677",
+            "name": "Promoções",
+            "__typename": "ProductClusters"
+          },
+          {
+            "id": "5683",
+            "name": "Promoções",
+            "__typename": "ProductClusters"
+          },
+          {
+            "id": "5792",
+            "name": "Ofertas Aniversário",
+            "__typename": "ProductClusters"
+          },
+          {
+            "id": "5814",
+            "name": "Só Online",
+            "__typename": "ProductClusters"
+          },
+          {
+            "id": "6193",
+            "name": "Promoções",
+            "__typename": "ProductClusters"
+          },
+          {
+            "id": "6964",
+            "name": "Até 50%OFF na segunda unidade em produtos selecionados",
+            "__typename": "ProductClusters"
+          },
+          {
+            "id": "6974",
+            "name": "Filtro de Produtos | Promoções P3",
+            "__typename": "ProductClusters"
+          },
+          {
+            "id": "8412",
+            "name": "Até 50%OFF na segunda unidade em produtos selecionados",
+            "__typename": "ProductClusters"
+          },
+          {
+            "id": "8417",
+            "name": "Campanha de Final de Ano",
+            "__typename": "ProductClusters"
+          },
+          {
+            "id": "8418",
+            "name": "Todos os produtos",
+            "__typename": "ProductClusters"
+          },
+          {
+            "id": "8688",
+            "name": "Até 80% Off na 2ª unidade em produtos selecionados",
+            "__typename": "ProductClusters"
+          },
+          {
+            "id": "8701",
+            "name": "60% OFF Na 2° Unidade Hellmann's e Arisco",
+            "__typename": "ProductClusters"
+          },
+          {
+            "id": "8947",
+            "name": "Até 25%OFF em produtos Selecionados Hellmmans, Mãe Terra, Knnorr",
+            "__typename": "ProductClusters"
+          },
+          {
+            "id": "8951",
+            "name": "Maionese Hellmann's Por R$ 5,99",
+            "__typename": "ProductClusters"
+          },
+          {
+            "id": "8987",
+            "name": "50% OFF Na 2ª Unidade Em Produtos Hellmann's",
+            "__typename": "ProductClusters"
+          }
+        ],
+        "clusterHighlights": [
+          {
+            "id": "5814",
+            "name": "Só Online",
+            "__typename": "ClusterHighlight"
+          }
+        ],
+        "properties": [
+          {
+            "name": "Multiplicação 1",
+            "values": [
+              "2"
+            ],
+            "__typename": "Property"
+          },
+          {
+            "name": "Início",
+            "values": [
+              "29/10/2026"
+            ],
+            "__typename": "Property"
+          },
+          {
+            "name": "Multiplicação 2",
+            "values": [
+              "4"
+            ],
+            "__typename": "Property"
+          },
+          {
+            "name": "Sabor",
+            "values": [
+              "Sem Sabor"
+            ],
+            "__typename": "Property"
+          },
+          {
+            "name": "Multiplicação 3",
+            "values": [
+              "8"
+            ],
+            "__typename": "Property"
+          },
+          {
+            "name": "Limitador de quantidade",
+            "values": [
+              "4"
+            ],
+            "__typename": "Property"
+          },
+          {
+            "name": "Fim",
+            "values": [
+              "01/11/2026"
+            ],
+            "__typename": "Property"
+          }
+        ],
+        "items": [
+          {
+            "itemId": "6395",
+            "name": "Maionese Hellmann's Tradicional 600gr",
+            "nameComplete": "Maionese Hellmann's Tradicional 600gr",
+            "complementName": "MAION HELLMANNS L600P500",
+            "ean": "7891150072053",
+            "variations": [],
+            "referenceId": [
+              {
+                "Key": "RefId",
+                "Value": "P143101E1",
+                "__typename": "Reference"
+              }
+            ],
+            "measurementUnit": "un",
+            "unitMultiplier": 1,
+            "images": [
+              {
+                "cacheId": "502046",
+                "imageId": "502046",
+                "imageLabel": "",
+                "imageTag": "",
+                "imageUrl": "https://savegnagoio.vtexassets.com/arquivos/ids/502046/MaioneseHellmannsTradicionalLeve1.jpg?v=639203463809800000",
+                "imageText": "MAIONESE-HELLMANNS-L600P500G-TRAD",
+                "__typename": "Image"
+              },
+              {
+                "cacheId": "502051",
+                "imageId": "502051",
+                "imageLabel": "",
+                "imageTag": "",
+                "imageUrl": "https://savegnagoio.vtexassets.com/arquivos/ids/502051/MaioneseHellmannsTradicionalLeve2.jpg?v=639203463810600000",
+                "imageText": "MAIONESE-HELLMANNS-L600P500G-TRAD",
+                "__typename": "Image"
+              },
+              {
+                "cacheId": "502052",
+                "imageId": "502052",
+                "imageLabel": "",
+                "imageTag": "",
+                "imageUrl": "https://savegnagoio.vtexassets.com/arquivos/ids/502052/MaioneseHellmannsTradicionalLeve5.jpg?v=639203463810900000",
+                "imageText": "MAIONESE-HELLMANNS-L600P500G-TRAD",
+                "__typename": "Image"
+              },
+              {
+                "cacheId": "502053",
+                "imageId": "502053",
+                "imageLabel": "",
+                "imageTag": "",
+                "imageUrl": "https://savegnagoio.vtexassets.com/arquivos/ids/502053/MaioneseHellmannsTradicionalLeve3.jpg?v=639203463811200000",
+                "imageText": "MAIONESE-HELLMANNS-L600P500G-TRAD",
+                "__typename": "Image"
+              },
+              {
+                "cacheId": "502055",
+                "imageId": "502055",
+                "imageLabel": "",
+                "imageTag": "",
+                "imageUrl": "https://savegnagoio.vtexassets.com/arquivos/ids/502055/MaioneseHellmannsTradicionalLeve4.jpg?v=639203463811530000",
+                "imageText": "MAIONESE-HELLMANNS-L600P500G-TRAD",
+                "__typename": "Image"
+              }
+            ],
+            "attributes": [],
+            "sellers": [
+              {
+                "sellerId": "1",
+                "sellerName": "SUPERMERCADO SAVEGNAGO",
+                "sellerDefault": true,
+                "commertialOffer": {
+                  "discountHighlights": [],
+                  "teasers": [
+                    {
+                      "name": "UNILEVER BRASIL LTDA_#16472 - FLAG-QTD <b>Leve 2 </b> e <b> pague</b>",
+                      "conditions": {
+                        "minimumQuantity": 2,
+                        "parameters": [
+                          {
+                            "name": "CollectionsIdsList",
+                            "value": "8987",
+                            "__typename": "TeaserValue"
+                          }
+                        ],
+                        "__typename": "TeaserCondition"
+                      },
+                      "effects": {
+                        "parameters": [
+                          {
+                            "name": "PercentualDiscount",
+                            "value": "50",
+                            "__typename": "TeaserValue"
+                          }
+                        ],
+                        "__typename": "TeaserEffects"
+                      },
+                      "__typename": "Teaser"
+                    }
+                  ],
+                  "Price": 10.9,
+                  "ListPrice": 12.9,
+                  "Tax": 0,
+                  "taxPercentage": 0,
+                  "spotPrice": 10.9,
+                  "PriceWithoutDiscount": 10.9,
+                  "RewardValue": 0,
+                  "PriceValidUntil": "2027-12-11T16:46:43Z",
+                  "AvailableQuantity": 10000,
+                  "priceToken": "eyJhbGciOiJFUzI1NiIsImtpZCI6ImFkNjBmYjA3LTNmMjAtNDg5Zi05NTgyLTYwOTA2ZTA4YzU0MiIsInR5cCI6IkpXVCJ9.eyJkYXRhIjp7ImFjY291bnROYW1lIjoic2F2ZWduYWdvaW8iLCJpZCI6IjYzOTUiLCJwcmljZSI6MTA5MCwicHJpY2VXaXRob3V0RGlzY291bnQiOjEwOTAsInNhbGVzQ2hhbm5lbCI6IjEiLCJzZWxsZXIiOiIxIn0sImV4cCI6MTc5NzAwOTc0MCwiaWF0IjoxNzk3MDA3OTQwLCJqdGkiOiJlZjg3YTc0ZC03NjA4LTQ2ZWUtODNkMy02MTM4OTJiMWI3YTIiLCJpc3MiOiJzZXNzaW9uL2RhdGEtc2lnbmVyIn0.MUgH9MtUyAVoAppg_wxjvFYImiAeOp6LK9sfblRkpK2qVGHZETs4f8fPmYo22qBb8ZwsDsIr9jf4MyLBFXjL0w",
+                  "Installments": [
+                    {
+                      "Value": 3.63,
+                      "InterestRate": 0,
+                      "TotalValuePlusInterestRate": 10.9,
+                      "NumberOfInstallments": 3,
+                      "Name": "Nosso Cartão - Crédito em até 03 vezes sem juros 3 vezes sem juros",
+                      "PaymentSystemName": "Nosso Cartão - Crédito em até 03 vezes sem juros",
+                      "__typename": "Installment"
+                    }
+                  ],
+                  "__typename": "Offer"
+                },
+                "__typename": "Seller"
+              }
+            ],
+            "__typename": "SKU"
+          }
+        ],
+        "rule": null,
+        "__typename": "Product"
+      },
+      {
+        "advertisement": null,
+        "cacheId": "sp-96460",
+        "productId": "96460",
+        "description": "<p>No Paulistão você encontra Arroz Agulhinha Empório São João 5kg Tipo 1, qualidade confiável para refeições diárias.</p><ul><li><strong>Grão soltinho</strong> após o preparo para acompanhar qualquer prato.</li><li><strong>Rendimento estável</strong> com cada porção, facilitando o controle de estoque.</li><li><strong>Versatilidade</strong> para arroz branco, risotos simples e combinações com feijão e carne.</li><li><strong>Tipo 1</strong> arroz selecionado para preparo rápido e sabor suave.</li></ul><p>Qualidade comprovada pelo padrão Empório São João, que prioriza grãos escolhidos e textura perfeita. Conte com sabor suave que agrada a clientes exigentes e reduz retrabalho na cozinha. Garanta já o seu Arroz Agulhinha Empório São João 5kg Tipo 1 e abasteça seu estoque com produto de alto giro.</p><h3>Ficha Técnica</h3><p><strong>Marca:</strong> Empório São João</p><p><strong>Peso:</strong> 5 kg</p><p><strong>Tipo:</strong> Tipo 1</p><p><strong>Embalagem:</strong> Saco</p><p><strong>Alérgenos:</strong> Não contém glúten</p>",
+        "productName": "Arroz Agulhinha Empório São João 5Kg Tipo 1",
+        "productReference": "96460",
+        "linkText": "arroz-agulhinha-emporio-sao-joao-5kg-tipo-1",
+        "brand": "EMPORIO SAO JOAO",
+        "brandId": 1648,
+        "link": "/arroz-agulhinha-emporio-sao-joao-5kg-tipo-1/p",
+        "categories": [
+          "/Mercearia/Grãos E Cereais/Arroz/",
+          "/Mercearia/Grãos E Cereais/",
+          "/Mercearia/"
+        ],
+        "categoryId": "15423",
+        "releaseDate": "1796774400000",
+        "priceRange": {
+          "sellingPrice": {
+            "highPrice": 26.8,
+            "lowPrice": 26.8,
+            "__typename": "PriceRange"
+          },
+          "listPrice": {
+            "highPrice": 31.6,
+            "lowPrice": 31.6,
+            "__typename": "PriceRange"
+          },
+          "__typename": "ProductPriceRange"
+        },
+        "specificationGroups": [
+          {
+            "name": "Limitador de quantidade",
+            "originalName": "Limitador de quantidade",
+            "specifications": [
+              {
+                "name": "Limitador de quantidade",
+                "originalName": "Limitador de quantidade",
+                "values": [
+                  "6"
+                ],
+                "__typename": "SpecificationGroupProperty"
+              },
+              {
+                "name": "Início",
+                "originalName": "Início",
+                "values": [
+                  "27/11/2026"
+                ],
+                "__typename": "SpecificationGroupProperty"
+              },
+              {
+                "name": "Fim",
+                "originalName": "Fim",
+                "values": [
+                  "30/11/2026"
+                ],
+                "__typename": "SpecificationGroupProperty"
+              }
+            ],
+            "__typename": "SpecificationGroup"
+          },
+          {
+            "name": "Múltiplos Produtos",
+            "originalName": "Múltiplos Produtos",
+            "specifications": [
+              {
+                "name": "Multiplicação 1",
+                "originalName": "Multiplicação 1",
+                "values": [
+                  "3"
+                ],
+                "__typename": "SpecificationGroupProperty"
+              },
+              {
+                "name": "Multiplicação 2",
+                "originalName": "Multiplicação 2",
+                "values": [
+                  "6"
+                ],
+                "__typename": "SpecificationGroupProperty"
+              },
+              {
+                "name": "Multiplicação 3",
+                "originalName": "Multiplicação 3",
+                "values": [
+                  "9"
+                ],
+                "__typename": "SpecificationGroupProperty"
+              }
+            ],
+            "__typename": "SpecificationGroup"
+          },
+          {
+            "name": "Mercado Livre",
+            "originalName": "Mercado Livre",
+            "specifications": [
+              {
+                "name": "plaintext_description_meli",
+                "originalName": "plaintext_description_meli",
+                "values": [
+                  "Nos Supermercados Savegnago, você encontra Arroz agulhinha Empório São João 5kg e recebe direto em sua casa. Confira as melhores ofertas aqui!"
+                ],
+                "__typename": "SpecificationGroupProperty"
+              },
+              {
+                "name": "Sabor",
+                "originalName": "Sabor",
+                "values": [
+                  "Sem Sabor"
+                ],
+                "__typename": "SpecificationGroupProperty"
+              }
+            ],
+            "__typename": "SpecificationGroup"
+          },
+          {
+            "name": "allSpecifications",
+            "originalName": "allSpecifications",
+            "specifications": [
+              {
+                "name": "Multiplicação 1",
+                "originalName": "Multiplicação 1",
+                "values": [
+                  "3"
+                ],
+                "__typename": "SpecificationGroupProperty"
+              },
+              {
+                "name": "Sabor",
+                "originalName": "Sabor",
+                "values": [
+                  "Sem Sabor"
+                ],
+                "__typename": "SpecificationGroupProperty"
+              },
+              {
+                "name": "Início",
+                "originalName": "Início",
+                "values": [
+                  "27/11/2026"
+                ],
+                "__typename": "SpecificationGroupProperty"
+              },
+              {
+                "name": "Multiplicação 3",
+                "originalName": "Multiplicação 3",
+                "values": [
+                  "9"
+                ],
+                "__typename": "SpecificationGroupProperty"
+              },
+              {
+                "name": "plaintext_description_meli",
+                "originalName": "plaintext_description_meli",
+                "values": [
+                  "Nos Supermercados Savegnago, você encontra Arroz agulhinha Empório São João 5kg e recebe direto em sua casa. Confira as melhores ofertas aqui!"
+                ],
+                "__typename": "SpecificationGroupProperty"
+              },
+              {
+                "name": "Multiplicação 2",
+                "originalName": "Multiplicação 2",
+                "values": [
+                  "6"
+                ],
+                "__typename": "SpecificationGroupProperty"
+              },
+              {
+                "name": "Fim",
+                "originalName": "Fim",
+                "values": [
+                  "30/11/2026"
+                ],
+                "__typename": "SpecificationGroupProperty"
+              },
+              {
+                "name": "Limitador de quantidade",
+                "originalName": "Limitador de quantidade",
+                "values": [
+                  "6"
+                ],
+                "__typename": "SpecificationGroupProperty"
+              }
+            ],
+            "__typename": "SpecificationGroup"
+          }
+        ],
+        "skuSpecifications": [],
+        "productClusters": [
+          {
+            "id": "472",
+            "name": "selecao produtos",
+            "__typename": "ProductClusters"
+          },
+          {
+            "id": "863",
+            "name": "todos os produtos",
+            "__typename": "ProductClusters"
+          },
+          {
+            "id": "3816",
+            "name": "Cidade Sumaré",
+            "__typename": "ProductClusters"
+          },
+          {
+            "id": "4638",
+            "name": "Ofertas da Semana 🤑  - Quinta a Sábado",
+            "__typename": "ProductClusters"
+          },
+          {
+            "id": "5239",
+            "name": "Ofertas Nosso Cartão 💳",
+            "__typename": "ProductClusters"
+          },
+          {
+            "id": "8417",
+            "name": "Campanha de Final de Ano",
+            "__typename": "ProductClusters"
+          },
+          {
+            "id": "8418",
+            "name": "Todos os produtos",
+            "__typename": "ProductClusters"
+          }
+        ],
+        "clusterHighlights": [],
+        "properties": [
+          {
+            "name": "Multiplicação 1",
+            "values": [
+              "3"
+            ],
+            "__typename": "Property"
+          },
+          {
+            "name": "Sabor",
+            "values": [
+              "Sem Sabor"
+            ],
+            "__typename": "Property"
+          },
+          {
+            "name": "Início",
+            "values": [
+              "27/11/2026"
+            ],
+            "__typename": "Property"
+          },
+          {
+            "name": "Multiplicação 3",
+            "values": [
+              "9"
+            ],
+            "__typename": "Property"
+          },
+          {
+            "name": "plaintext_description_meli",
+            "values": [
+              "Nos Supermercados Savegnago, você encontra Arroz agulhinha Empório São João 5kg e recebe direto em sua casa. Confira as melhores ofertas aqui!"
+            ],
+            "__typename": "Property"
+          },
+          {
+            "name": "Multiplicação 2",
+            "values": [
+              "6"
+            ],
+            "__typename": "Property"
+          },
+          {
+            "name": "Fim",
+            "values": [
+              "30/11/2026"
+            ],
+            "__typename": "Property"
+          },
+          {
+            "name": "Limitador de quantidade",
+            "values": [
+              "6"
+            ],
+            "__typename": "Property"
+          }
+        ],
+        "items": [
+          {
+            "itemId": "4314",
+            "name": "Arroz Agulhinha Empório São João 5Kg Tipo 1",
+            "nameComplete": "Arroz Agulhinha Empório São João 5Kg Tipo 1",
+            "complementName": "ARROZ EMP.SAO JOAO 5KG",
+            "ean": "7896086420312",
+            "variations": [],
+            "referenceId": [
+              {
+                "Key": "RefId",
+                "Value": "P96460E1",
+                "__typename": "Reference"
+              }
+            ],
+            "measurementUnit": "un",
+            "unitMultiplier": 1,
+            "images": [
+              {
+                "cacheId": "372788",
+                "imageId": "372788",
+                "imageLabel": "",
+                "imageTag": "",
+                "imageUrl": "https://savegnagoio.vtexassets.com/arquivos/ids/372788/ArrozAgulhinhaEmporioSaoJoao5KgTip.jpg?v=638775760415800000",
+                "imageText": "ARROZ-AGULH-EMPORIO-SAO-JOAO-5KG-TP1",
+                "__typename": "Image"
+              }
+            ],
+            "attributes": [],
+            "sellers": [
+              {
+                "sellerId": "1",
+                "sellerName": "SUPERMERCADO SAVEGNAGO",
+                "sellerDefault": true,
+                "commertialOffer": {
+                  "discountHighlights": [],
+                  "teasers": [],
+                  "Price": 26.8,
+                  "ListPrice": 31.6,
+                  "Tax": 0,
+                  "taxPercentage": 0,
+                  "spotPrice": 26.8,
+                  "PriceWithoutDiscount": 26.8,
+                  "RewardValue": 0,
+                  "PriceValidUntil": "2027-12-11T16:46:43Z",
+                  "AvailableQuantity": 10000,
+                  "priceToken": "eyJhbGciOiJFUzI1NiIsImtpZCI6IjEwZGQ2YzU4LWNkMDUtNDNhMi05MTFlLWI3YTEzZGJkMGM4MSIsInR5cCI6IkpXVCJ9.eyJkYXRhIjp7ImFjY291bnROYW1lIjoic2F2ZWduYWdvaW8iLCJpZCI6IjQzMTQiLCJwcmljZSI6MjY4MCwicHJpY2VXaXRob3V0RGlzY291bnQiOjI2ODAsInNhbGVzQ2hhbm5lbCI6IjEiLCJzZWxsZXIiOiIxIn0sImV4cCI6MTc5NzAwOTc0MCwiaWF0IjoxNzk3MDA3OTQwLCJqdGkiOiJhZjljZjNkMi0wYjU1LTQ3MzQtYmE0YS05Y2YwNDBkYTcwMGMiLCJpc3MiOiJzZXNzaW9uL2RhdGEtc2lnbmVyIn0.bwiP7iU4jznuMcP3RLOS30nBdTLt5TpeHLyPmW8XIXIICLjBqNPsU871DtQLmxTYjzupkBcRcH0ZLv03PPImdA",
+                  "Installments": [
+                    {
+                      "Value": 8.93,
+                      "InterestRate": 0,
+                      "TotalValuePlusInterestRate": 26.8,
+                      "NumberOfInstallments": 3,
+                      "Name": "Nosso Cartão - Crédito em até 03 vezes sem juros 3 vezes sem juros",
+                      "PaymentSystemName": "Nosso Cartão - Crédito em até 03 vezes sem juros",
+                      "__typename": "Installment"
+                    }
+                  ],
+                  "__typename": "Offer"
+                },
+                "__typename": "Seller"
+              }
+            ],
+            "__typename": "SKU"
+          }
+        ],
+        "rule": null,
+        "__typename": "Product"
+      },
+      {
+        "advertisement": null,
+        "cacheId": "sp-144605",
+        "productId": "144605",
+        "description": "<p><strong>Molho Pomarola Tradicional 300g</strong> dá sabor autêntico às suas massas, com versatilidade para várias receitas. No Savegnago você encontra praticidade diária.</p><ul><li><strong>Praticidade</strong> facilita refeições rápidas sem perder o sabor.</li><li><strong>Versatilidade</strong> combina com massas, pizzas e temperos casuais.</li><li><strong>Qualidade</strong> tomate escolhido para um molho encorpado.</li><li><strong>Comodidade</strong> embalagem sache para dosar com precisão.</li></ul><p>Transforme seus pratos com uma base de qualidade consistente. Antes de consumir, verifique alergênicos e glúten na embalagem. Compre já e torne o dia a dia da cozinha mais simples.</p><h3>Ficha Técnica</h3><p><strong>Marca:</strong> Pomarola</p><p><strong>Peso:</strong> 300 g</p><p><strong>Formato:</strong> Sache</p>",
+        "productName": "Molho de Tomate Pomarola Tradicional Sachê 300g",
+        "productReference": "144605",
+        "linkText": "molho-tomate-pomarola-tradicional-sache",
+        "brand": "POMAROLA",
+        "brandId": 140,
+        "link": "/molho-tomate-pomarola-tradicional-sache/p",
+        "categories": [
+          "/Mercearia/Massas E Molhos/Molho De Tomate/",
+          "/Mercearia/Massas E Molhos/",
+          "/Mercearia/"
+        ],
+        "categoryId": "15433",
+        "releaseDate": "1771459200000",
+        "priceRange": {
+          "sellingPrice": {
+            "highPrice": 2.79,
+            "lowPrice": 2.79,
+            "__typename": "PriceRange"
+          },
+          "listPrice": {
+            "highPrice": 3.59,
+            "lowPrice": 3.59,
+            "__typename": "PriceRange"
+          },
+          "__typename": "ProductPriceRange"
+        },
+        "specificationGroups": [
+          {
+            "name": "Limitador de quantidade",
+            "originalName": "Limitador de quantidade",
+            "specifications": [
+              {
+                "name": "Limitador de quantidade",
+                "originalName": "Limitador de quantidade",
+                "values": [
+                  "6"
+                ],
+                "__typename": "SpecificationGroupProperty"
+              }
+            ],
+            "__typename": "SpecificationGroup"
+          },
+          {
+            "name": "Múltiplos Produtos",
+            "originalName": "Múltiplos Produtos",
+            "specifications": [
+              {
+                "name": "Multiplicação 1",
+                "originalName": "Multiplicação 1",
+                "values": [
+                  "4"
+                ],
+                "__typename": "SpecificationGroupProperty"
+              },
+              {
+                "name": "Multiplicação 2",
+                "originalName": "Multiplicação 2",
+                "values": [
+                  "8"
+                ],
+                "__typename": "SpecificationGroupProperty"
+              },
+              {
+                "name": "Multiplicação 3",
+                "originalName": "Multiplicação 3",
+                "values": [
+                  "12"
+                ],
+                "__typename": "SpecificationGroupProperty"
+              }
+            ],
+            "__typename": "SpecificationGroup"
+          },
+          {
+            "name": "Mercado Livre",
+            "originalName": "Mercado Livre",
+            "specifications": [
+              {
+                "name": "meli_title",
+                "originalName": "meli_title",
+                "values": [
+                  "26-11-2022"
+                ],
+                "__typename": "SpecificationGroupProperty"
+              },
+              {
+                "name": "plaintext_description_meli",
+                "originalName": "plaintext_description_meli",
+                "values": [
+                  "25-11-2022"
+                ],
+                "__typename": "SpecificationGroupProperty"
+              }
+            ],
+            "__typename": "SpecificationGroup"
+          },
+          {
+            "name": "allSpecifications",
+            "originalName": "allSpecifications",
+            "specifications": [
+              {
+                "name": "Multiplicação 3",
+                "originalName": "Multiplicação 3",
+                "values": [
+                  "12"
+                ],
+                "__typename": "SpecificationGroupProperty"
+              },
+              {
+                "name": "plaintext_description_meli",
+                "originalName": "plaintext_description_meli",
+                "values": [
+                  "25-11-2022"
+                ],
+                "__typename": "SpecificationGroupProperty"
+              },
+              {
+                "name": "Multiplicação 2",
+                "originalName": "Multiplicação 2",
+                "values": [
+                  "8"
+                ],
+                "__typename": "SpecificationGroupProperty"
+              },
+              {
+                "name": "Limitador de quantidade",
+                "originalName": "Limitador de quantidade",
+                "values": [
+                  "6"
+                ],
+                "__typename": "SpecificationGroupProperty"
+              },
+              {
+                "name": "Multiplicação 1",
+                "originalName": "Multiplicação 1",
+                "values": [
+                  "4"
+                ],
+                "__typename": "SpecificationGroupProperty"
+              },
+              {
+                "name": "meli_title",
+                "originalName": "meli_title",
+                "values": [
+                  "26-11-2022"
+                ],
+                "__typename": "SpecificationGroupProperty"
+              }
+            ],
+            "__typename": "SpecificationGroup"
+          }
+        ],
+        "skuSpecifications": [],
+        "productClusters": [
+          {
+            "id": "429",
+            "name": "Operação Preço Baixo 🤑",
+            "__typename": "ProductClusters"
+          },
+          {
+            "id": "472",
+            "name": "selecao produtos",
+            "__typename": "ProductClusters"
+          },
+          {
+            "id": "863",
+            "name": "todos os produtos",
+            "__typename": "ProductClusters"
+          },
+          {
+            "id": "1463",
+            "name": "Festival da pizza 🍕",
+            "__typename": "ProductClusters"
+          },
+          {
+            "id": "4638",
+            "name": "Ofertas da Semana 🤑  - Quinta a Sábado",
+            "__typename": "ProductClusters"
+          },
+          {
+            "id": "5239",
+            "name": "Ofertas Nosso Cartão 💳",
+            "__typename": "ProductClusters"
+          },
+          {
+            "id": "5553",
+            "name": "Ofertas Ribeirão",
+            "__typename": "ProductClusters"
+          },
+          {
+            "id": "8417",
+            "name": "Campanha de Final de Ano",
+            "__typename": "ProductClusters"
+          },
+          {
+            "id": "8418",
+            "name": "Todos os produtos",
+            "__typename": "ProductClusters"
+          }
+        ],
+        "clusterHighlights": [],
+        "properties": [
+          {
+            "name": "Multiplicação 3",
+            "values": [
+              "12"
+            ],
+            "__typename": "Property"
+          },
+          {
+            "name": "plaintext_description_meli",
+            "values": [
+              "25-11-2022"
+            ],
+            "__typename": "Property"
+          },
+          {
+            "name": "Multiplicação 2",
+            "values": [
+              "8"
+            ],
+            "__typename": "Property"
+          },
+          {
+            "name": "Limitador de quantidade",
+            "values": [
+              "6"
+            ],
+            "__typename": "Property"
+          },
+          {
+            "name": "Multiplicação 1",
+            "values": [
+              "4"
+            ],
+            "__typename": "Property"
+          },
+          {
+            "name": "meli_title",
+            "values": [
+              "26-11-2022"
+            ],
+            "__typename": "Property"
+          }
+        ],
+        "items": [
+          {
+            "itemId": "10084",
+            "name": "Molho de Tomate Pomarola Tradicional Sachê 300g",
+            "nameComplete": "Molho de Tomate Pomarola Tradicional Sachê 300g",
+            "complementName": "MOLHO TOM POMAROLA 300G",
+            "ean": "7896036099988",
+            "variations": [],
+            "referenceId": [
+              {
+                "Key": "RefId",
+                "Value": "P144605E1",
+                "__typename": "Reference"
+              }
+            ],
+            "measurementUnit": "un",
+            "unitMultiplier": 1,
+            "images": [
+              {
+                "cacheId": "372321",
+                "imageId": "372321",
+                "imageLabel": "",
+                "imageTag": "",
+                "imageUrl": "https://savegnagoio.vtexassets.com/arquivos/ids/372321/MOLHOTOMATEPOMAROLATRADICIONALSACH1.jpg?v=638082787686930000",
+                "imageText": "MOLHO-TOM-POMAROLA-300G-SAC-TRADIC",
+                "__typename": "Image"
+              }
+            ],
+            "attributes": [],
+            "sellers": [
+              {
+                "sellerId": "1",
+                "sellerName": "SUPERMERCADO SAVEGNAGO",
+                "sellerDefault": true,
+                "commertialOffer": {
+                  "discountHighlights": [],
+                  "teasers": [],
+                  "Price": 2.79,
+                  "ListPrice": 3.59,
+                  "Tax": 0,
+                  "taxPercentage": 0,
+                  "spotPrice": 2.79,
+                  "PriceWithoutDiscount": 2.79,
+                  "RewardValue": 0,
+                  "PriceValidUntil": "2027-12-11T16:46:43Z",
+                  "AvailableQuantity": 10000,
+                  "priceToken": "eyJhbGciOiJFUzI1NiIsImtpZCI6Ijk2YmNiYWJmLTg4YjctNGE0Ni05YWE5LTZhMmFlOTM1MDYzZCIsInR5cCI6IkpXVCJ9.eyJkYXRhIjp7ImFjY291bnROYW1lIjoic2F2ZWduYWdvaW8iLCJpZCI6IjEwMDg0IiwicHJpY2UiOjI3OSwicHJpY2VXaXRob3V0RGlzY291bnQiOjI3OSwic2FsZXNDaGFubmVsIjoiMSIsInNlbGxlciI6IjEifSwiZXhwIjoxNzk3MDA5NzQwLCJpYXQiOjE3OTcwMDc5NDAsImp0aSI6ImI0ZDZiOTVkLTVkOTYtNDBhMy1iNDJkLTA1NmFmYzFiNjhlNiIsImlzcyI6InNlc3Npb24vZGF0YS1zaWduZXIifQ.GN6dUrLA8gwhB4jxciOMjV4cbBdfhllfto4Mk37P9XMZ3JFulZ3C6WdtQ6lRAC4w8G8LayOycziy-apUk1dzkA",
+                  "Installments": [
+                    {
+                      "Value": 0.93,
+                      "InterestRate": 0,
+                      "TotalValuePlusInterestRate": 2.79,
+                      "NumberOfInstallments": 3,
+                      "Name": "Nosso Cartão - Crédito em até 03 vezes sem juros 3 vezes sem juros",
+                      "PaymentSystemName": "Nosso Cartão - Crédito em até 03 vezes sem juros",
+                      "__typename": "Installment"
+                    }
+                  ],
+                  "__typename": "Offer"
+                },
+                "__typename": "Seller"
+              }
+            ],
+            "__typename": "SKU"
+          }
+        ],
+        "rule": null,
+        "__typename": "Product"
+      },
+      {
+        "advertisement": null,
+        "cacheId": "sp-2508",
+        "productId": "2508",
+        "description": "<p>Maionese Hellmann's Limão 500g: sabor suave com toque cítrico para sanduíches e saladas. No Savegnago você encontra ofertas, compre já!</p><ul><li><strong>Versatilidade</strong> para sanduíches, saladas, patês e molhos prontos.</li><li><strong>Textura cremosa</strong> que envolve os ingredientes sem deixar pesado.</li><li><strong>Sabor cítrico</strong> suave que realça o prato sem dominar.</li><li><strong>Praticidade</strong> para uso imediato, economizando tempo na cozinha.</li></ul><p>Textura cremosa e sabor equilibrado garantem preparo rápido e delicioso. Ideal para patês, saladas e montagens saborosas. Para informações de alérgenos e glúten, verifique a embalagem. Adquira agora e eleve suas refeições com o melhor sabor.</p><h3>Ficha Técnica</h3><p><strong>Marca:</strong> Hellmann's</p><p><strong>Peso:</strong> 500 g</p><p><strong>Conteúdo:</strong> Maionese sabor limão</p>",
+        "productName": "Maionese Hellmann's Limão 500g",
+        "productReference": "2508",
+        "linkText": "maionese-hellmanns-500g-limao",
+        "brand": "HELLMANNS",
+        "brandId": 75,
+        "link": "/maionese-hellmanns-500g-limao/p",
+        "categories": [
+          "/Mercearia/Maionese, Mostarda, Ketch/Maionese/",
+          "/Mercearia/Maionese, Mostarda, Ketch/",
+          "/Mercearia/"
+        ],
+        "categoryId": "15418",
+        "releaseDate": "1789430400000",
+        "priceRange": {
+          "sellingPrice": {
+            "highPrice": 10.9,
+            "lowPrice": 10.9,
+            "__typename": "PriceRange"
+          },
+          "listPrice": {
+            "highPrice": 12.9,
+            "lowPrice": 12.9,
+            "__typename": "PriceRange"
+          },
+          "__typename": "ProductPriceRange"
+        },
+        "specificationGroups": [
+          {
+            "name": "Limitador de quantidade",
+            "originalName": "Limitador de quantidade",
+            "specifications": [
+              {
+                "name": "Limitador de quantidade",
+                "originalName": "Limitador de quantidade",
+                "values": [
+                  "4"
+                ],
+                "__typename": "SpecificationGroupProperty"
+              },
+              {
+                "name": "Início",
+                "originalName": "Início",
+                "values": [
+                  "29/10/2026"
+                ],
+                "__typename": "SpecificationGroupProperty"
+              },
+              {
+                "name": "Fim",
+                "originalName": "Fim",
+                "values": [
+                  "01/11/2026"
+                ],
+                "__typename": "SpecificationGroupProperty"
+              }
+            ],
+            "__typename": "SpecificationGroup"
+          },
+          {
+            "name": "Múltiplos Produtos",
+            "originalName": "Múltiplos Produtos",
+            "specifications": [
+              {
+                "name": "Multiplicação 1",
+                "originalName": "Multiplicação 1",
+                "values": [
+                  "2"
+                ],
+                "__typename": "SpecificationGroupProperty"
+              },
+              {
+                "name": "Multiplicação 2",
+                "originalName": "Multiplicação 2",
+                "values": [
+                  "4"
+                ],
+                "__typename": "SpecificationGroupProperty"
+              },
+              {
+                "name": "Multiplicação 3",
+                "originalName": "Multiplicação 3",
+                "values": [
+                  "8"
+                ],
+                "__typename": "SpecificationGroupProperty"
+              }
+            ],
+            "__typename": "SpecificationGroup"
+          },
+          {
+            "name": "Mercado Livre",
+            "originalName": "Mercado Livre",
+            "specifications": [
+              {
+                "name": "Sabor",
+                "originalName": "Sabor",
+                "values": [
+                  "Sem Sabor"
+                ],
+                "__typename": "SpecificationGroupProperty"
+              }
+            ],
+            "__typename": "SpecificationGroup"
+          },
+          {
+            "name": "allSpecifications",
+            "originalName": "allSpecifications",
+            "specifications": [
+              {
+                "name": "Multiplicação 3",
+                "originalName": "Multiplicação 3",
+                "values": [
+                  "8"
+                ],
+                "__typename": "SpecificationGroupProperty"
+              },
+              {
+                "name": "Sabor",
+                "originalName": "Sabor",
+                "values": [
+                  "Sem Sabor"
+                ],
+                "__typename": "SpecificationGroupProperty"
+              },
+              {
+                "name": "Início",
+                "originalName": "Início",
+                "values": [
+                  "29/10/2026"
+                ],
+                "__typename": "SpecificationGroupProperty"
+              },
+              {
+                "name": "Limitador de quantidade",
+                "originalName": "Limitador de quantidade",
+                "values": [
+                  "4"
+                ],
+                "__typename": "SpecificationGroupProperty"
+              },
+              {
+                "name": "Fim",
+                "originalName": "Fim",
+                "values": [
+                  "01/11/2026"
+                ],
+                "__typename": "SpecificationGroupProperty"
+              },
+              {
+                "name": "Multiplicação 1",
+                "originalName": "Multiplicação 1",
+                "values": [
+                  "2"
+                ],
+                "__typename": "SpecificationGroupProperty"
+              },
+              {
+                "name": "Multiplicação 2",
+                "originalName": "Multiplicação 2",
+                "values": [
+                  "4"
+                ],
+                "__typename": "SpecificationGroupProperty"
+              }
+            ],
+            "__typename": "SpecificationGroup"
+          }
+        ],
+        "skuSpecifications": [],
+        "productClusters": [
+          {
+            "id": "472",
+            "name": "selecao produtos",
+            "__typename": "ProductClusters"
+          },
+          {
+            "id": "863",
+            "name": "todos os produtos",
+            "__typename": "ProductClusters"
+          },
+          {
+            "id": "3828",
+            "name": "Cidade Monte Alto",
+            "__typename": "ProductClusters"
+          },
+          {
+            "id": "4571",
+            "name": "50%OFF na segunda unidades em produtos selecionados da marca Ola",
+            "__typename": "ProductClusters"
+          },
+          {
+            "id": "4638",
+            "name": "Ofertas da Semana 🤑  - Quinta a Sábado",
+            "__typename": "ProductClusters"
+          },
+          {
+            "id": "4910",
+            "name": "Promoções",
+            "__typename": "ProductClusters"
+          },
+          {
+            "id": "5239",
+            "name": "Ofertas Nosso Cartão 💳",
+            "__typename": "ProductClusters"
+          },
+          {
+            "id": "5242",
+            "name": "De Olho na Oferta 👀",
+            "__typename": "ProductClusters"
+          },
+          {
+            "id": "5541",
+            "name": "Sabores que Transformam: O Toque Perfeito para Suas Receitas",
+            "__typename": "ProductClusters"
+          },
+          {
+            "id": "5677",
+            "name": "Promoções",
+            "__typename": "ProductClusters"
+          },
+          {
+            "id": "5683",
+            "name": "Promoções",
+            "__typename": "ProductClusters"
+          },
+          {
+            "id": "5814",
+            "name": "Só Online",
+            "__typename": "ProductClusters"
+          },
+          {
+            "id": "6193",
+            "name": "Promoções",
+            "__typename": "ProductClusters"
+          },
+          {
+            "id": "6964",
+            "name": "Até 50%OFF na segunda unidade em produtos selecionados",
+            "__typename": "ProductClusters"
+          },
+          {
+            "id": "6974",
+            "name": "Filtro de Produtos | Promoções P3",
+            "__typename": "ProductClusters"
+          },
+          {
+            "id": "7456",
+            "name": "50%OFF na 2ª UNIDADE HELLMANNS  e KNORR",
+            "__typename": "ProductClusters"
+          },
+          {
+            "id": "7523",
+            "name": "10% OFF em Hellmanns 500g",
+            "__typename": "ProductClusters"
+          },
+          {
+            "id": "8412",
+            "name": "Até 50%OFF na segunda unidade em produtos selecionados",
+            "__typename": "ProductClusters"
+          },
+          {
+            "id": "8417",
+            "name": "Campanha de Final de Ano",
+            "__typename": "ProductClusters"
+          },
+          {
+            "id": "8418",
+            "name": "Todos os produtos",
+            "__typename": "ProductClusters"
+          },
+          {
+            "id": "8688",
+            "name": "Até 80% Off na 2ª unidade em produtos selecionados",
+            "__typename": "ProductClusters"
+          },
+          {
+            "id": "8701",
+            "name": "60% OFF Na 2° Unidade Hellmann's e Arisco",
+            "__typename": "ProductClusters"
+          },
+          {
+            "id": "8947",
+            "name": "Até 25%OFF em produtos Selecionados Hellmmans, Mãe Terra, Knnorr",
+            "__typename": "ProductClusters"
+          },
+          {
+            "id": "8951",
+            "name": "Maionese Hellmann's Por R$ 5,99",
+            "__typename": "ProductClusters"
+          },
+          {
+            "id": "8987",
+            "name": "50% OFF Na 2ª Unidade Em Produtos Hellmann's",
+            "__typename": "ProductClusters"
+          }
+        ],
+        "clusterHighlights": [
+          {
+            "id": "5814",
+            "name": "Só Online",
+            "__typename": "ClusterHighlight"
+          }
+        ],
+        "properties": [
+          {
+            "name": "Multiplicação 3",
+            "values": [
+              "8"
+            ],
+            "__typename": "Property"
+          },
+          {
+            "name": "Sabor",
+            "values": [
+              "Sem Sabor"
+            ],
+            "__typename": "Property"
+          },
+          {
+            "name": "Início",
+            "values": [
+              "29/10/2026"
+            ],
+            "__typename": "Property"
+          },
+          {
+            "name": "Limitador de quantidade",
+            "values": [
+              "4"
+            ],
+            "__typename": "Property"
+          },
+          {
+            "name": "Fim",
+            "values": [
+              "01/11/2026"
+            ],
+            "__typename": "Property"
+          },
+          {
+            "name": "Multiplicação 1",
+            "values": [
+              "2"
+            ],
+            "__typename": "Property"
+          },
+          {
+            "name": "Multiplicação 2",
+            "values": [
+              "4"
+            ],
+            "__typename": "Property"
+          }
+        ],
+        "items": [
+          {
+            "itemId": "6205",
+            "name": "Maionese Hellmann's Limão 500g",
+            "nameComplete": "Maionese Hellmann's Limão 500g",
+            "complementName": "MAIONESE HELLMANNS 500G",
+            "ean": "7894000050539",
+            "variations": [],
+            "referenceId": [
+              {
+                "Key": "RefId",
+                "Value": "P2508E1",
+                "__typename": "Reference"
+              }
+            ],
+            "measurementUnit": "un",
+            "unitMultiplier": 1,
+            "images": [
+              {
+                "cacheId": "500656",
+                "imageId": "500656",
+                "imageLabel": "",
+                "imageTag": "",
+                "imageUrl": "https://savegnagoio.vtexassets.com/arquivos/ids/500656/MAIONESEHELLMANNS500GLIMAO1.jpg?v=639289569008270000",
+                "imageText": "MAIONESE-HELLMANNS-500G-LIMAO",
+                "__typename": "Image"
+              },
+              {
+                "cacheId": "500659",
+                "imageId": "500659",
+                "imageLabel": "",
+                "imageTag": "",
+                "imageUrl": "https://savegnagoio.vtexassets.com/arquivos/ids/500659/MAIONESEHELLMANNS500GLIMAO4.jpg?v=639289569008430000",
+                "imageText": "MAIONESE-HELLMANNS-500G-LIMAO",
+                "__typename": "Image"
+              },
+              {
+                "cacheId": "500660",
+                "imageId": "500660",
+                "imageLabel": "",
+                "imageTag": "",
+                "imageUrl": "https://savegnagoio.vtexassets.com/arquivos/ids/500660/MAIONESEHELLMANNS500GLIMAO5.jpg?v=639289569008430000",
+                "imageText": "MAIONESE-HELLMANNS-500G-LIMAO",
+                "__typename": "Image"
+              },
+              {
+                "cacheId": "500661",
+                "imageId": "500661",
+                "imageLabel": "",
+                "imageTag": "",
+                "imageUrl": "https://savegnagoio.vtexassets.com/arquivos/ids/500661/MAIONESEHELLMANNS500GLIMAO3.jpg?v=639289569008600000",
+                "imageText": "MAIONESE-HELLMANNS-500G-LIMAO",
+                "__typename": "Image"
+              },
+              {
+                "cacheId": "500654",
+                "imageId": "500654",
+                "imageLabel": "",
+                "imageTag": "",
+                "imageUrl": "https://savegnagoio.vtexassets.com/arquivos/ids/500654/MAIONESEHELLMANNS500GLIMAO2.jpg?v=639289569008630000",
+                "imageText": "MAIONESE-HELLMANNS-500G-LIMAO",
+                "__typename": "Image"
+              }
+            ],
+            "attributes": [],
+            "sellers": [
+              {
+                "sellerId": "1",
+                "sellerName": "SUPERMERCADO SAVEGNAGO",
+                "sellerDefault": true,
+                "commertialOffer": {
+                  "discountHighlights": [],
+                  "teasers": [
+                    {
+                      "name": "UNILEVER BRASIL LTDA_#16472 - FLAG-QTD <b>Leve 2 </b> e <b> pague</b>",
+                      "conditions": {
+                        "minimumQuantity": 2,
+                        "parameters": [
+                          {
+                            "name": "CollectionsIdsList",
+                            "value": "8987",
+                            "__typename": "TeaserValue"
+                          }
+                        ],
+                        "__typename": "TeaserCondition"
+                      },
+                      "effects": {
+                        "parameters": [
+                          {
+                            "name": "PercentualDiscount",
+                            "value": "50",
+                            "__typename": "TeaserValue"
+                          }
+                        ],
+                        "__typename": "TeaserEffects"
+                      },
+                      "__typename": "Teaser"
+                    }
+                  ],
+                  "Price": 10.9,
+                  "ListPrice": 12.9,
+                  "Tax": 0,
+                  "taxPercentage": 0,
+                  "spotPrice": 10.9,
+                  "PriceWithoutDiscount": 10.9,
+                  "RewardValue": 0,
+                  "PriceValidUntil": "2027-12-11T16:46:43Z",
+                  "AvailableQuantity": 10000,
+                  "priceToken": "eyJhbGciOiJFUzI1NiIsImtpZCI6IjFlNjQzMmJhLWQ5YzctNDQ0Zi05YWExLTQxN2QzZGY1ODNlOCIsInR5cCI6IkpXVCJ9.eyJkYXRhIjp7ImFjY291bnROYW1lIjoic2F2ZWduYWdvaW8iLCJpZCI6IjYyMDUiLCJwcmljZSI6MTA5MCwicHJpY2VXaXRob3V0RGlzY291bnQiOjEwOTAsInNhbGVzQ2hhbm5lbCI6IjEiLCJzZWxsZXIiOiIxIn0sImV4cCI6MTc5NzAwOTc0MCwiaWF0IjoxNzk3MDA3OTQwLCJqdGkiOiI5ZDQ3ZmY0ZS1mZDRmLTQ4NDgtYmYzYi0zZmQyMjY4NTUwOWQiLCJpc3MiOiJzZXNzaW9uL2RhdGEtc2lnbmVyIn0.2c25LdQnfwsjjnYrnwG1QL4WqEn9rRrr93byjysJb9-ODb4b_JDGaUI1J3TJtDtH3jhbSprHxYHsQgZykS9EbQ",
+                  "Installments": [
+                    {
+                      "Value": 3.63,
+                      "InterestRate": 0,
+                      "TotalValuePlusInterestRate": 10.9,
+                      "NumberOfInstallments": 3,
+                      "Name": "Nosso Cartão - Crédito em até 03 vezes sem juros 3 vezes sem juros",
+                      "PaymentSystemName": "Nosso Cartão - Crédito em até 03 vezes sem juros",
+                      "__typename": "Installment"
+                    }
+                  ],
+                  "__typename": "Offer"
+                },
+                "__typename": "Seller"
+              }
+            ],
+            "__typename": "SKU"
+          }
+        ],
+        "rule": null,
+        "__typename": "Product"
+      },
+      {
+        "advertisement": null,
+        "cacheId": "sp-9955",
+        "productId": "9955",
+        "description": "Nos Supermercados Savegnago, você encontra Espumante Chandom 750ml Brut e recebe direto em sua casa. Confira as melhores ofertas aqui!",
+        "productName": "Espumante Chandom 750ml Brut",
+        "productReference": "9955",
+        "linkText": "espumante-chandom-750ml-brut",
+        "brand": "CHANDON",
+        "brandId": 95,
+        "link": "/espumante-chandom-750ml-brut/p",
+        "categories": [
+          "/Bebidas/Champagnes E Espumantes/Espumantes/",
+          "/Bebidas/Champagnes E Espumantes/",
+          "/Bebidas/"
+        ],
+        "categoryId": "15329",
+        "releaseDate": "1796342400000",
+        "priceRange": {
+          "sellingPrice": {
+            "highPrice": 99,
+            "lowPrice": 99,
+            "__typename": "PriceRange"
+          },
+          "listPrice": {
+            "highPrice": 145.9,
+            "lowPrice": 145.9,
+            "__typename": "PriceRange"
+          },
+          "__typename": "ProductPriceRange"
+        },
+        "specificationGroups": [
+          {
+            "name": "Múltiplos Produtos",
+            "originalName": "Múltiplos Produtos",
+            "specifications": [
+              {
+                "name": "Multiplicação 1",
+                "originalName": "Multiplicação 1",
+                "values": [
+                  "3",
+                  "3",
+                  "3"
+                ],
+                "__typename": "SpecificationGroupProperty"
+              },
+              {
+                "name": "Multiplicação 2",
+                "originalName": "Multiplicação 2",
+                "values": [
+                  "6",
+                  "6",
+                  "6"
+                ],
+                "__typename": "SpecificationGroupProperty"
+              },
+              {
+                "name": "Multiplicação 3",
+                "originalName": "Multiplicação 3",
+                "values": [
+                  "12",
+                  "12",
+                  "12"
+                ],
+                "__typename": "SpecificationGroupProperty"
+              }
+            ],
+            "__typename": "SpecificationGroup"
+          },
+          {
+            "name": "allSpecifications",
+            "originalName": "allSpecifications",
+            "specifications": [
+              {
+                "name": "Multiplicação 2",
+                "originalName": "Multiplicação 2",
+                "values": [
+                  "6",
+                  "6",
+                  "6"
+                ],
+                "__typename": "SpecificationGroupProperty"
+              },
+              {
+                "name": "Multiplicação 3",
+                "originalName": "Multiplicação 3",
+                "values": [
+                  "12",
+                  "12",
+                  "12"
+                ],
+                "__typename": "SpecificationGroupProperty"
+              },
+              {
+                "name": "Multiplicação 1",
+                "originalName": "Multiplicação 1",
+                "values": [
+                  "3",
+                  "3",
+                  "3"
+                ],
+                "__typename": "SpecificationGroupProperty"
+              }
+            ],
+            "__typename": "SpecificationGroup"
+          }
+        ],
+        "skuSpecifications": [],
+        "productClusters": [
+          {
+            "id": "863",
+            "name": "todos os produtos",
+            "__typename": "ProductClusters"
+          },
+          {
+            "id": "3253",
+            "name": "Momentos a dois",
+            "__typename": "ProductClusters"
+          },
+          {
+            "id": "3852",
+            "name": "Selo Bebidas Alcoólicas",
+            "__typename": "ProductClusters"
+          },
+          {
+            "id": "4217",
+            "name": "Bebidas que não podem faltar em comemorações",
+            "__typename": "ProductClusters"
+          },
+          {
+            "id": "4767",
+            "name": "Natal Savegnago",
+            "__typename": "ProductClusters"
+          },
+          {
+            "id": "5089",
+            "name": "Carnaval Savegnago",
+            "__typename": "ProductClusters"
+          },
+          {
+            "id": "5206",
+            "name": "Só falta o vinho para o brinde perfeito",
+            "__typename": "ProductClusters"
+          },
+          {
+            "id": "5239",
+            "name": "Ofertas Nosso Cartão 💳",
+            "__typename": "ProductClusters"
+          },
+          {
+            "id": "6343",
+            "name": "Celebre seu Natal com Um Brinde!",
+            "__typename": "ProductClusters"
+          },
+          {
+            "id": "8418",
+            "name": "Todos os produtos",
+            "__typename": "ProductClusters"
+          }
+        ],
+        "clusterHighlights": [],
+        "properties": [
+          {
+            "name": "Multiplicação 2",
+            "values": [
+              "6",
+              "6",
+              "6"
+            ],
+            "__typename": "Property"
+          },
+          {
+            "name": "Multiplicação 3",
+            "values": [
+              "12",
+              "12",
+              "12"
+            ],
+            "__typename": "Property"
+          },
+          {
+            "name": "Multiplicação 1",
+            "values": [
+              "3",
+              "3",
+              "3"
+            ],
+            "__typename": "Property"
+          }
+        ],
+        "items": [
+          {
+            "itemId": "2936",
+            "name": "Espumante Chandom 750ml Brut",
+            "nameComplete": "Espumante Chandom 750ml Brut",
+            "complementName": "ESPUMANTE CHANDON BRUT",
+            "ean": "7891083611138",
+            "variations": [],
+            "referenceId": [
+              {
+                "Key": "RefId",
+                "Value": "P9955E1",
+                "__typename": "Reference"
+              }
+            ],
+            "measurementUnit": "un",
+            "unitMultiplier": 1,
+            "images": [
+              {
+                "cacheId": "472825",
+                "imageId": "472825",
+                "imageLabel": "",
+                "imageTag": "",
+                "imageUrl": "https://savegnagoio.vtexassets.com/arquivos/ids/472825/EspumanteChandom750mlBrut1.jpg?v=638827388255070000",
+                "imageText": "ESPUM-CHANDON-750ML-BRUT",
+                "__typename": "Image"
+              }
+            ],
+            "attributes": [],
+            "sellers": [
+              {
+                "sellerId": "1",
+                "sellerName": "SUPERMERCADO SAVEGNAGO",
+                "sellerDefault": true,
+                "commertialOffer": {
+                  "discountHighlights": [],
+                  "teasers": [],
+                  "Price": 99,
+                  "ListPrice": 145.9,
+                  "Tax": 0,
+                  "taxPercentage": 0,
+                  "spotPrice": 99,
+                  "PriceWithoutDiscount": 99,
+                  "RewardValue": 0,
+                  "PriceValidUntil": "2027-12-11T16:46:55Z",
+                  "AvailableQuantity": 10000,
+                  "priceToken": "eyJhbGciOiJFUzI1NiIsImtpZCI6ImU3Nzk4MTRiLTQ4NDMtNDdkZC1hMmYyLTkzYTAzMDQzZWNlMiIsInR5cCI6IkpXVCJ9.eyJkYXRhIjp7ImFjY291bnROYW1lIjoic2F2ZWduYWdvaW8iLCJpZCI6IjI5MzYiLCJwcmljZSI6OTkwMCwicHJpY2VXaXRob3V0RGlzY291bnQiOjk5MDAsInNhbGVzQ2hhbm5lbCI6IjEiLCJzZWxsZXIiOiIxIn0sImV4cCI6MTc5NzAwOTc0MCwiaWF0IjoxNzk3MDA3OTQwLCJqdGkiOiI0ZWU2MWRjNS04NzM4LTQ3MDUtOTFmMy0xNGFlZjZjZDUyYmMiLCJpc3MiOiJzZXNzaW9uL2RhdGEtc2lnbmVyIn0.4OOvVDyANwVRVGPw-Cds59SPTosZDrJyRlzQx9HdPAVlGkKvLU-TMCTzfvKHe476ffnpBQ4wa-5WdCh9PT_sSQ",
+                  "Installments": [
+                    {
+                      "Value": 33,
+                      "InterestRate": 0,
+                      "TotalValuePlusInterestRate": 99,
+                      "NumberOfInstallments": 3,
+                      "Name": "Nosso Cartão - Crédito em até 03 vezes sem juros 3 vezes sem juros",
+                      "PaymentSystemName": "Nosso Cartão - Crédito em até 03 vezes sem juros",
+                      "__typename": "Installment"
+                    }
+                  ],
+                  "__typename": "Offer"
+                },
+                "__typename": "Seller"
+              }
+            ],
+            "__typename": "SKU"
+          }
+        ],
+        "rule": null,
+        "__typename": "Product"
+      }
+    ]
+  }
+}
