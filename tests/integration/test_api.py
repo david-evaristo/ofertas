@@ -30,16 +30,20 @@ def build_offer(
     category_slug: str,
     current_price: str,
     previous_price: str | None,
+    ean: str | None = None,
+    supermarket_slug: str = "savegnago",
+    store_region_key: str = REGION_KEY,
 ) -> OfferIn:
     """Build a normalized offer for API tests."""
     current = Decimal(current_price)
     previous = None if previous_price is None else Decimal(previous_price)
     tags = ["Ofertas da Semana"]
     return OfferIn(
-        supermarket_slug="savegnago",
-        store_region_key=REGION_KEY,
+        supermarket_slug=supermarket_slug,
+        store_region_key=store_region_key,
         external_id=external_id,
         sku_id=f"sku-{external_id}",
+        ean=ean,
         name=name,
         brand=brand,
         unit="un",
@@ -252,3 +256,70 @@ def test_cors_allows_configured_frontend_origin(client: TestClient) -> None:
     disallowed = client.get("/health", headers={"Origin": "https://evil.example.com"})
     assert disallowed.status_code == 200
     assert disallowed.headers.get("access-control-allow-origin") is None
+
+
+def test_compare_products_endpoints(client: TestClient, db_path: Path) -> None:
+    """Compare EAN-matched products across supermarkets via list and detail routes."""
+    seed_catalog(db_path)
+    with get_connection(db_path) as conn:
+        jau_id = SupermarketRepository(conn).upsert(
+            slug="jauserve",
+            name="Jau Serve",
+            website="https://www.jauserve.com.br",
+            city="Sao Carlos",
+        )
+        StoreRepository(conn).upsert(
+            supermarket_id=jau_id,
+            region_key="13560-190",
+            name="Jau Serve Sao Carlos",
+            city="Sao Carlos",
+        )
+        products = ProductRepository(conn)
+        sav_mayo = products.upsert_offer(
+            build_offer(
+                name="Maionese Hellmanns Light 500g",
+                external_id="300",
+                ean="7894000050720",
+                brand="HELLMANNS",
+                category_name="Mercearia",
+                category_slug="mercearia",
+                current_price="10.90",
+                previous_price="13.99",
+            )
+        )
+        products.upsert_offer(
+            build_offer(
+                name="Maionese Light Hellmanns Pote 500g",
+                external_id="400",
+                ean="7894000050720",
+                brand=None,
+                category_name="Promocoes",
+                category_slug="promocoes",
+                current_price="12.99",
+                previous_price=None,
+                supermarket_slug="jauserve",
+                store_region_key="13560-190",
+            )
+        )
+
+    response = client.get("/products/compare")
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["total"] == 1
+    item = payload["items"][0]
+    assert item["ean"] == "7894000050720"
+    assert item["supermarket_count"] == 2
+    assert item["best_supermarket_slug"] == "savegnago"
+    assert Decimal(str(item["savings_amount"])) == Decimal("2.09")
+    assert Decimal(str(item["savings_pct"])) == Decimal("16.09")
+
+    detail = client.get(f"/products/{sav_mayo.product_id}/compare")
+    assert detail.status_code == 200
+    assert detail.json()["ean"] == "7894000050720"
+    assert len(detail.json()["offers"]) == 2
+
+    invalid = client.get("/products/compare", params={"min_supermarkets": 0})
+    assert invalid.status_code == 422
+
+    missing = client.get("/products/999999/compare")
+    assert missing.status_code == 404

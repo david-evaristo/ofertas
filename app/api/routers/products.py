@@ -1,13 +1,14 @@
 """Read-only endpoints for products and their price history."""
 
 from decimal import Decimal
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Query, status
 
 from app.api.deps import PaginationDep, ProductRepositoryDep
 from app.domain.schemas import (
     PaginatedResponse,
+    ProductComparisonOut,
     ProductDetailOut,
     ProductOut,
 )
@@ -41,6 +42,40 @@ def list_products(
     )
 
 
+@router.get("/products/compare", response_model=PaginatedResponse[ProductComparisonOut])
+def compare_products(
+    repository: ProductRepositoryDep,
+    page: PaginationDep,
+    q: Annotated[str | None, Query(description="Match product name, brand, or EAN.")] = None,
+    category: Annotated[str | None, Query(description="Category slug.")] = None,
+    supermarket: Annotated[
+        list[str] | None,
+        Query(description="Restrict comparison to specific supermarket slugs."),
+    ] = None,
+    min_supermarkets: Annotated[
+        int, Query(ge=1, description="Minimum number of distinct supermarkets.")
+    ] = 2,
+    sort: Annotated[
+        Literal["savings_pct_desc", "savings_desc", "min_price_asc"],
+        Query(
+            description=(
+                "Ordering: highest percentage savings, absolute savings, or lowest price."
+            )
+        ),
+    ] = "savings_pct_desc",
+) -> PaginatedResponse[ProductComparisonOut]:
+    """Compare active prices for EAN-matched products across supermarkets."""
+    return repository.list_product_comparisons(
+        q=q,
+        category=category,
+        supermarkets=supermarket,
+        min_supermarkets=min_supermarkets,
+        sort=sort,
+        limit=page.limit,
+        offset=page.offset,
+    )
+
+
 @router.get("/products/{product_id}", response_model=ProductDetailOut)
 def get_product(
     product_id: int,
@@ -59,3 +94,18 @@ def get_product(
         **product.model_dump(),
         price_history=history,
     )
+
+
+@router.get("/products/{product_id}/compare", response_model=ProductComparisonOut)
+def compare_product(
+    product_id: int,
+    repository: ProductRepositoryDep,
+) -> ProductComparisonOut:
+    """Compare one product's active price against equivalents in other supermarkets."""
+    comparison = repository.compare_product(product_id)
+    if comparison is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Product not found or has no active offer: {product_id}",
+        )
+    return comparison
