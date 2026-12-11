@@ -45,9 +45,13 @@ class SavegnagoCollector(SupermarketCollector):
                 f"Missing Savegnago session state file: {state_path}"
             )
 
+        logger.info("Loaded Savegnago session state from %s", state_path)
         async with async_playwright() as playwright:
             browser = await playwright.chromium.launch(
                 headless=self.settings.scraper_headless
+            )
+            logger.info(
+                "Browser launched (headless=%s)", self.settings.scraper_headless
             )
             try:
                 context = await browser.new_context(
@@ -65,6 +69,7 @@ class SavegnagoCollector(SupermarketCollector):
     async def _load_robots(self, context: BrowserContext) -> RobotsPolicy:
         """Fetch and parse the site's `robots.txt` before any navigation."""
         url = self.robots_url
+        logger.info("Fetching robots.txt from %s", url)
         try:
             response = await context.request.get(
                 url, timeout=self.settings.scraper_timeout_ms
@@ -76,7 +81,9 @@ class SavegnagoCollector(SupermarketCollector):
             raise CollectorError(
                 f"Could not fetch robots.txt from {url!r}: HTTP {response.status}"
             )
-        return RobotsPolicy(await response.text(), self.user_agent)
+        policy = RobotsPolicy(await response.text(), self.user_agent)
+        logger.info("robots.txt loaded; offer pages will be validated before navigation")
+        return policy
 
     async def _collect_pages(
         self, page: Page, policy: RobotsPolicy
@@ -99,10 +106,12 @@ class SavegnagoCollector(SupermarketCollector):
 
         page.on("response", on_response)
         try:
-            for path in self.OFFER_PATHS:
+            total = len(self.OFFER_PATHS)
+            for index, path in enumerate(self.OFFER_PATHS, start=1):
                 url = f"{self.base_url}{path}"
                 self.ensure_same_site(url)
                 policy.ensure_allowed(url)
+                logger.info("Visiting offer page %d/%d: %s", index, total, url)
                 try:
                     await page.goto(
                         url,
@@ -113,6 +122,12 @@ class SavegnagoCollector(SupermarketCollector):
                     logger.warning("Failed to load %s: %s", url, exc)
                     failures.append(exc)
                     continue
+                logger.info(
+                    "Loaded offer page %d/%d; unique offers so far: %d",
+                    index,
+                    total,
+                    len(collected),
+                )
                 await self._scroll(page)
         finally:
             page.remove_listener("response", on_response)
@@ -125,6 +140,11 @@ class SavegnagoCollector(SupermarketCollector):
                 f"Failed to collect from all Savegnago pages: {failures[0]}"
             ) from failures[0]
 
+        logger.info(
+            "Finished Savegnago navigation: %d unique offers from %d pages",
+            len(collected),
+            len(self.OFFER_PATHS),
+        )
         return list(collected.values())
 
     async def _handle_response(
@@ -151,17 +171,24 @@ class SavegnagoCollector(SupermarketCollector):
             logger.warning("Could not parse response from %s: %s", response.url, exc)
             return
 
+        logger.debug("Intercepted %d products from %s", len(offers), response.url)
         for offer in offers:
             key = offer.external_id or f"{offer.name}|{offer.unit or ''}"
             collected[key] = offer
 
     async def _scroll(self, page: Page) -> None:
         """Scroll the page to trigger lazy loading of additional products."""
-        for _ in range(self.SCROLL_STEPS):
+        for step in range(1, self.SCROLL_STEPS + 1):
             await page.mouse.wheel(0, self.SCROLL_DELTA_PX)
             delay = random.uniform(
                 self.settings.scraper_min_delay_seconds,
                 self.settings.scraper_max_delay_seconds,
+            )
+            logger.debug(
+                "Scrolled step %d/%d; waiting %.2fs",
+                step,
+                self.SCROLL_STEPS,
+                delay,
             )
             await asyncio.sleep(delay)
 

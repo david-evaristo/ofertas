@@ -26,10 +26,27 @@ def _init_db(args: argparse.Namespace, settings: Settings) -> int:
 
 def _collect(args: argparse.Namespace, settings: Settings) -> int:
     """Run a collector and persist the offers it returns."""
+    logger.info(
+        "Collection command started for %s (database: %s)",
+        args.slug,
+        settings.database_path,
+    )
     with get_connection(settings.database_path) as conn:
         init_db(conn)
         report = asyncio.run(run_collection(conn, args.slug, settings=settings))
 
+    logger.info(
+        "Collection command finished for %s: status=%s found=%d new=%d "
+        "updated=%d deactivated=%d invalid=%d run=%d",
+        report.supermarket_slug,
+        report.status,
+        report.items_found,
+        report.items_new,
+        report.items_updated,
+        report.items_deactivated,
+        report.parse_errors,
+        report.run_id,
+    )
     print(
         f"Collected {report.items_found} offers from {report.supermarket_slug}: "
         f"{report.items_new} new, {report.items_updated} updated, "

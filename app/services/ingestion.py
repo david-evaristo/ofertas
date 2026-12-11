@@ -4,6 +4,7 @@ import logging
 import sqlite3
 from collections.abc import Sequence
 from dataclasses import dataclass
+from time import monotonic
 
 from pydantic import ValidationError
 
@@ -105,13 +106,15 @@ def ingest_raw_offers(
     """
     products = ProductRepository(conn)
     runs = ScrapeRunRepository(conn)
+    started = monotonic()
 
+    logger.info("Persisting %d raw offers into the catalog", len(raw_offers))
     seen_product_ids: list[int] = []
     items_new = 0
     items_updated = 0
     parse_errors = 0
 
-    for raw in raw_offers:
+    for index, raw in enumerate(raw_offers, start=1):
         candidate = _apply_region_key(raw, store_region_key)
         try:
             offer = normalize_offer(candidate)
@@ -124,8 +127,20 @@ def ingest_raw_offers(
         seen_product_ids.append(result.product_id)
         if result.product_created:
             items_new += 1
+            logger.debug("Inserted new product %r (id=%d)", offer.name, result.product_id)
         else:
             items_updated += 1
+            logger.debug("Updated product %r (id=%d)", offer.name, result.product_id)
+
+        if index % 10 == 0 or index == len(raw_offers):
+            logger.info(
+                "Persisted %d/%d raw offers (%d new, %d updated, %d invalid)",
+                index,
+                len(raw_offers),
+                items_new,
+                items_updated,
+                parse_errors,
+            )
 
     items_deactivated = products.deactivate_missing_offers(
         supermarket_id,
@@ -145,6 +160,19 @@ def ingest_raw_offers(
         items_new=items_new,
         items_updated=items_updated,
         error=error,
+    )
+
+    logger.info(
+        "Ingestion finished for %s: status=%s found=%d new=%d updated=%d "
+        "deactivated=%d invalid=%d elapsed=%.2fs",
+        supermarket_slug,
+        status,
+        len(raw_offers),
+        items_new,
+        items_updated,
+        items_deactivated,
+        parse_errors,
+        monotonic() - started,
     )
 
     return IngestionReport(
@@ -176,19 +204,29 @@ async def run_collection(
     collector = collector or get_collector(slug, settings)
     region_key = _region_key(slug, settings)
 
+    logger.info("Starting collection for %s at %s", slug, collector.base_url)
     supermarket_id, store_id = ensure_catalog_entry(
         conn,
         slug,
         website=collector.base_url,
         region_key=region_key,
     )
+    logger.info(
+        "Catalog ready for %s: supermarket_id=%d store_id=%s region=%s",
+        slug,
+        supermarket_id,
+        store_id,
+        region_key,
+    )
 
     runs = ScrapeRunRepository(conn)
     run_id = runs.start(supermarket_id, store_id)
     conn.commit()
+    logger.info("Created scrape run %d", run_id)
 
     try:
         raw_offers = await collector.collect()
+        logger.info("Collected %d raw offers from %s", len(raw_offers), slug)
         report = ingest_raw_offers(
             conn,
             raw_offers,
