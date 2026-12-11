@@ -10,7 +10,11 @@ import pytest
 
 from app.collectors.base import RobotsPolicy, SupermarketCollector
 from app.collectors.registry import CollectorRegistry, get_collector, registry
-from app.collectors.savegnago.collector import SavegnagoCollector
+from app.collectors.savegnago.collector import (
+    SavegnagoCollector,
+    build_page_url,
+    extract_cluster_urls,
+)
 from app.collectors.savegnago.parser import parse_products
 from app.config import Settings
 from app.domain.exceptions import (
@@ -232,3 +236,244 @@ async def test_collect_requires_region_state(tmp_path: Path) -> None:
 
     with pytest.raises(RegionNotConfiguredError):
         await collector.collect()
+
+
+def test_parse_products_supports_product_search_v3_shape(
+    payload: dict[str, Any],
+) -> None:
+    """Parse `productSearchV3` responses nested under `data.productSearch.products`."""
+    wrapped = {"data": {"productSearch": {"products": payload["data"]["products"]}}}
+
+    offers = parse_products(
+        wrapped,
+        store_region_key=REGION_KEY,
+        source_url="https://www.savegnago.com.br/ofertas-da-semana?page=2",
+    )
+
+    assert len(offers) == 6
+    assert offers[0].external_id == "8917"
+
+
+def test_extract_cluster_urls_normalizes_deduplicates_and_filters_robots() -> None:
+    """Extract allowed cluster URLs in order while skipping external or blocked ones."""
+    policy = RobotsPolicy(
+        """
+        User-agent: *
+        Disallow: /9999*
+        """,
+        "OffersSaoCarlosBot",
+    )
+    hrefs = [
+        "",
+        "#top",
+        "/4638?map=productClusterIds",
+        "https://www.savegnago.com.br/4638?map=productClusterIds",
+        "https://www.savegnago.com.br/141?map=productClusterIds&order=OrderByBestDiscountDESC",
+        "/9999?map=productClusterIds",
+        "https://example.com/4638?map=productClusterIds",
+        "/ofertas-da-semana",
+    ]
+
+    result = extract_cluster_urls(
+        hrefs,
+        base_url="https://www.savegnago.com.br",
+        policy=policy,
+    )
+
+    assert result == [
+        "https://www.savegnago.com.br/4638?map=productClusterIds",
+        "https://www.savegnago.com.br/141?map=productClusterIds&order=OrderByBestDiscountDESC",
+    ]
+
+
+def test_build_page_url_preserves_query_and_replaces_page() -> None:
+    """Build paginated URLs without duplicating `page` or dropping existing params."""
+    assert (
+        build_page_url("https://www.savegnago.com.br/ofertas-da-semana", 2)
+        == "https://www.savegnago.com.br/ofertas-da-semana?page=2"
+    )
+    assert (
+        build_page_url("https://www.savegnago.com.br/4638?map=productClusterIds", 2)
+        == "https://www.savegnago.com.br/4638?map=productClusterIds&page=2"
+    )
+    assert (
+        build_page_url(
+            "https://www.savegnago.com.br/4638?map=productClusterIds&page=1", 3
+        )
+        == "https://www.savegnago.com.br/4638?map=productClusterIds&page=3"
+    )
+
+
+def test_is_products_response_filters_host_and_operation() -> None:
+    """Accept only supported VTEX product GraphQL operations on the Savegnago host."""
+    collector = SavegnagoCollector()
+
+    assert collector._is_products_response(
+        "https://www.savegnago.com.br/_v/segment/graphql/v1?operationName=Products"
+    )
+    assert collector._is_products_response(
+        "https://www.savegnago.com.br/_v/segment/graphql/v1?operationName=productSearchV3"
+    )
+    assert not collector._is_products_response(
+        "https://www.savegnago.com.br/_v/segment/graphql/v1?operationName=facetsV2"
+    )
+    assert not collector._is_products_response(
+        "https://example.com/_v/segment/graphql/v1?operationName=Products"
+    )
+
+
+class _FakeMouse:
+    """Minimal Playwright mouse stub for offline collector pagination tests."""
+
+    async def wheel(self, _dx: int, _dy: int) -> None:
+        """No-op wheel scroll."""
+
+
+class _FakeResponse:
+    """Minimal Playwright response stub returning a prebuilt JSON payload."""
+
+    def __init__(self, url: str, body: dict[str, Any]) -> None:
+        """Store the response URL and JSON body."""
+        self.url = url
+        self._body = body
+
+    async def json(self) -> dict[str, Any]:
+        """Return the prebuilt JSON payload."""
+        return self._body
+
+
+class _FakePage:
+    """Minimal Playwright page stub simulating navigation and GraphQL responses."""
+
+    def __init__(
+        self,
+        responses_by_url: dict[str, list[dict[str, Any]]],
+        *,
+        failing_urls: set[str] | None = None,
+        cluster_hrefs: list[str] | None = None,
+    ) -> None:
+        """Configure per-URL payloads, failures, and showcase links."""
+        self.url = "about:blank"
+        self.mouse = _FakeMouse()
+        self.visited: list[str] = []
+        self._responses_by_url = responses_by_url
+        self._failing_urls = failing_urls or set()
+        self._cluster_hrefs = cluster_hrefs or []
+        self._listeners: list[Any] = []
+
+    def on(self, event: str, callback: Any) -> None:
+        """Register a response listener."""
+        if event == "response":
+            self._listeners.append(callback)
+
+    def remove_listener(self, event: str, callback: Any) -> None:
+        """Remove a registered response listener."""
+        if event == "response" and callback in self._listeners:
+            self._listeners.remove(callback)
+
+    async def goto(self, url: str, **_kwargs: Any) -> None:
+        """Simulate navigation and emit configured GraphQL responses."""
+        self.visited.append(url)
+        self.url = url
+        if url in self._failing_urls:
+            raise RuntimeError(f"Simulated navigation failure for {url}")
+        for body in self._responses_by_url.get(url, []):
+            op = "productSearchV3" if "productSearch" in body.get("data", {}) else "Products"
+            resp = _FakeResponse(
+                f"https://www.savegnago.com.br/_v/segment/graphql/v1?operationName={op}",
+                body,
+            )
+            for listener in list(self._listeners):
+                listener(resp)
+
+    async def evaluate(self, _script: str) -> list[str]:
+        """Return configured showcase cluster hrefs."""
+        return list(self._cluster_hrefs)
+
+
+def _search_payload(*product_ids: str) -> dict[str, Any]:
+    """Build a minimal `productSearchV3` payload for pagination tests."""
+    return {
+        "data": {
+            "productSearch": {
+                "products": [
+                    {
+                        "productId": pid,
+                        "productName": f"Product {pid}",
+                        "items": [
+                            {
+                                "itemId": f"sku-{pid}",
+                                "measurementUnit": "un",
+                                "sellers": [{"commertialOffer": {"Price": 5.0}}],
+                            }
+                        ],
+                    }
+                    for pid in product_ids
+                ]
+            }
+        }
+    }
+
+
+async def test_collect_pages_stops_when_no_new_items_and_continues_after_failure() -> None:
+    """Stop paginating a listing on empty pages and continue when one listing fails."""
+    settings = Settings(
+        scraper_min_delay_seconds=0.0,
+        scraper_max_delay_seconds=0.0,
+        savegnago_max_pages=10,
+    )
+    collector = SavegnagoCollector(settings)
+    collector.SCROLL_STEPS = 0
+    policy = RobotsPolicy("User-agent: *\nAllow: /", "OffersSaoCarlosBot")
+
+    page = _FakePage(
+        responses_by_url={
+            "https://www.savegnago.com.br/promocoes": [],
+            "https://www.savegnago.com.br/ofertas-da-semana": [_search_payload("1", "2")],
+            "https://www.savegnago.com.br/ofertas-da-semana?page=2": [_search_payload("3")],
+            "https://www.savegnago.com.br/ofertas-da-semana?page=3": [_search_payload("3")],
+            "https://www.savegnago.com.br/ofertas-exclusivas-online": [_search_payload("4")],
+            "https://www.savegnago.com.br/ofertas-exclusivas-online?page=2": [],
+            "https://www.savegnago.com.br/4638?map=productClusterIds": [_search_payload("5")],
+            "https://www.savegnago.com.br/4638?map=productClusterIds&page=2": [],
+        },
+        failing_urls={"https://www.savegnago.com.br/descontos-save-ganhe"},
+        cluster_hrefs=["/4638?map=productClusterIds"],
+    )
+
+    offers = await collector._collect_pages(page, policy)  # type: ignore[arg-type]
+
+    assert sorted(offer.external_id for offer in offers if offer.external_id) == [
+        "1",
+        "2",
+        "3",
+        "4",
+        "5",
+    ]
+    assert "https://www.savegnago.com.br/ofertas-da-semana?page=4" not in page.visited
+    assert "https://www.savegnago.com.br/4638?map=productClusterIds" in page.visited
+
+
+async def test_collect_pages_respects_savegnago_max_pages() -> None:
+    """Stop paginating once `savegnago_max_pages` is reached."""
+    settings = Settings(
+        scraper_min_delay_seconds=0.0,
+        scraper_max_delay_seconds=0.0,
+        savegnago_max_pages=2,
+    )
+    collector = SavegnagoCollector(settings)
+    collector.SCROLL_STEPS = 0
+    policy = RobotsPolicy("User-agent: *\nAllow: /", "OffersSaoCarlosBot")
+
+    page = _FakePage(
+        responses_by_url={
+            "https://www.savegnago.com.br/ofertas-da-semana": [_search_payload("1")],
+            "https://www.savegnago.com.br/ofertas-da-semana?page=2": [_search_payload("2")],
+            "https://www.savegnago.com.br/ofertas-da-semana?page=3": [_search_payload("3")],
+        }
+    )
+
+    offers = await collector._collect_pages(page, policy)  # type: ignore[arg-type]
+
+    assert [offer.external_id for offer in offers] == ["1", "2"]
+    assert "https://www.savegnago.com.br/ofertas-da-semana?page=3" not in page.visited

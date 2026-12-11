@@ -56,7 +56,7 @@ def _parse_datetime(value: object) -> datetime | None:
 
 
 def _extract_products(payload: object) -> list[Any]:
-    """Extract the product list from a payload or a recon response wrapper."""
+    """Extract the product list from a VTEX payload or recon response wrapper."""
     if not isinstance(payload, dict):
         raise ParserError("Savegnago payload must be a JSON object")
 
@@ -66,9 +66,16 @@ def _extract_products(payload: object) -> list[Any]:
         raise ParserError("Savegnago payload has no data object")
 
     products = data.get("products")
-    if not isinstance(products, list):
-        raise ParserError("Savegnago payload has no products list")
-    return products
+    if isinstance(products, list):
+        return products
+
+    product_search = data.get("productSearch")
+    if isinstance(product_search, dict):
+        search_products = product_search.get("products")
+        if isinstance(search_products, list):
+            return search_products
+
+    raise ParserError("Savegnago payload has no products list")
 
 
 def _campaign_tags(product: dict[str, Any]) -> list[str]:
@@ -141,7 +148,7 @@ def parse_products(
     store_region_key: str | None = None,
     source_url: str = DEFAULT_SOURCE_URL,
 ) -> list[RawOffer]:
-    """Parse a VTEX `Products` payload into raw offers.
+    """Parse a VTEX `Products` or `productSearchV3` payload into raw offers.
 
     Products without a name or price are skipped. The returned offers are not
     normalized yet; `app.processing.normalizer.normalize_offer` performs cleanup,
