@@ -1,3 +1,5 @@
+"""Capture Savegnago GraphQL payloads and the storage state for a given CEP."""
+
 import asyncio
 import base64
 import json
@@ -14,6 +16,7 @@ OUT.mkdir(exist_ok=True)
 
 
 def decode_vars(url: str) -> dict[str, Any] | None:
+    """Decode the base64-encoded GraphQL variables from a request URL."""
     try:
         ext = json.loads(parse_qs(urlparse(url).query).get("extensions", ["{}"])[0])
         v = ext.get("variables")
@@ -23,6 +26,7 @@ def decode_vars(url: str) -> dict[str, Any] | None:
 
 
 async def main() -> None:
+    """Browse the site and save GraphQL responses, page snapshots, and session state."""
     async with async_playwright() as p:
         browser = await p.chromium.launch(headless=False)
         ctx = await browser.new_context(
@@ -32,10 +36,12 @@ async def main() -> None:
         page = await ctx.new_page()
 
         def on_request_failed(r: Request) -> None:
+            """Log failed requests other than expected aborts."""
             if "ERR_ABORTED" not in str(r.failure):
-                print("FALHOU:", r.failure, r.url[:140])
+                print("FAILED:", r.failure, r.url[:140])
 
         def on_console(m: ConsoleMessage) -> None:
+            """Log browser console errors."""
             if m.type == "error":
                 print("CONSOLE:", m.text[:160])
 
@@ -46,6 +52,7 @@ async def main() -> None:
         n = 0
 
         async def on_response(r: Response) -> None:
+            """Save product-related GraphQL responses as JSON files."""
             nonlocal n
             u = r.url
             if "savegnago.com.br" in u and any(
@@ -70,12 +77,12 @@ async def main() -> None:
                     ),
                     encoding="utf-8",
                 )
-                print(f"salvo {filename}", decode_vars(u))
+                print(f"Saved {filename}", decode_vars(u))
 
         page.on("response", on_response)
 
         await page.goto(BASE, wait_until="networkidle")
-        input("Informe o CEP 13563-150 no site, confira a loja e aperte Enter... ")
+        input("Enter CEP 13563-150 on the site, confirm the store, and press Enter... ")
         await ctx.storage_state(path=str(OUT / "state.json"))
 
         links: list[list[str]] = await page.eval_on_selector_all(

@@ -1,1 +1,1 @@
-"""Modelos de domínio, contratos de entrada/saída e exceções."""
+"""Domain models, input/output contracts, and application exceptions."""

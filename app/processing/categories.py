@@ -1,4 +1,4 @@
-"""Extração e normalização de categorias a partir da árvore VTEX."""
+"""Category extraction and normalization from the VTEX category tree."""
 
 import re
 import unicodedata
@@ -10,7 +10,7 @@ _NON_WORD = re.compile(r"[^a-z0-9]+")
 
 
 def slugify(text: str | None) -> str:
-    """Gera um slug ASCII em minúsculas (ex.: ``Grãos E Cereais`` -> ``graos-e-cereais``)."""
+    """Generate a lowercase ASCII slug (e.g., `Grains And Cereals` -> `grains-and-cereals`)."""
     if not text:
         return ""
 
@@ -20,11 +20,12 @@ def slugify(text: str | None) -> str:
 
 
 def _segments(path: str) -> list[str]:
+    """Split a category path into non-empty trimmed segments."""
     return [segment.strip() for segment in path.split("/") if segment.strip()]
 
 
 def most_specific_path(paths: list[str] | None) -> list[str]:
-    """Retorna os segmentos do caminho mais profundo da árvore de categorias."""
+    """Return the segments of the deepest path in the category tree."""
     if not paths:
         return []
 
@@ -37,13 +38,13 @@ def most_specific_path(paths: list[str] | None) -> list[str]:
 
 
 def extract_category_name(paths: list[str] | None) -> str | None:
-    """Extrai o nome da categoria folha (ex.: ``Feijão``) da árvore VTEX."""
+    """Extract the leaf category name (e.g., `Beans`) from the VTEX tree."""
     segments = most_specific_path(paths)
     return segments[-1] if segments else None
 
 
 def category_from_paths(paths: list[str] | None) -> tuple[str, str]:
-    """Retorna ``(nome, slug)`` da categoria folha, com fallback padrão."""
+    """Return the leaf category's `(name, slug)`, with a default fallback."""
     name = extract_category_name(paths)
     if not name:
         return DEFAULT_CATEGORY_NAME, DEFAULT_CATEGORY_SLUG

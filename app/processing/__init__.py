@@ -1,1 +1,1 @@
-"""Processamento puro: preços, categorias e normalização de ofertas."""
+"""Pure processing of prices, categories, and offer normalization."""

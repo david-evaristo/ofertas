@@ -50,7 +50,7 @@ ofertas/
 ├── README.md
 ├── PLANO_PROJETO.md
 ├── scripts/
-│   └── reconhecimento_2.py          # Script auxiliar para renovar state.json/CEP
+│   └── reconnaissance_2.py          # Helper script to renew state.json/CEP
 ├── app/
 │   ├── __init__.py
 │   ├── config.py                  # Settings centralizados (pydantic-settings)

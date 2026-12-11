@@ -1,8 +1,11 @@
+"""Logging configuration for the application."""
+
 import logging
 import sys
 
 
 def setup_logging(level: str = "INFO") -> None:
+    """Configure root logging with a timestamped stdout handler."""
     numeric_level = getattr(logging, level.upper(), logging.INFO)
     logging.basicConfig(
         level=numeric_level,

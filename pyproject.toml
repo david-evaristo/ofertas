@@ -1,7 +1,7 @@
 [project]
 name = "ofertas"
 version = "0.1.0"
-description = "Coleta e API de promoções de supermercados de São Carlos/SP"
+description = "Collection and API for supermarket promotions in São Carlos/SP"
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
@@ -24,7 +24,7 @@ dev = [
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
-pythonpath = ["."]          # permite `from app...` nos testes
+pythonpath = ["."]          # allows `from app...` in tests
 
 [tool.ruff]
 line-length = 100

@@ -1,4 +1,4 @@
-"""Conversão segura de preços e cálculo de percentual de desconto."""
+"""Safe price conversion and discount percentage calculation."""
 
 import re
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
@@ -9,7 +9,7 @@ _CURRENCY_PREFIX = re.compile(r"(?i)r\$")
 
 
 def _normalize_separators(text: str) -> str:
-    """Converte separadores pt-BR/en-US para o formato aceito por Decimal."""
+    """Convert pt-BR/en-US separators to a format accepted by Decimal."""
     has_comma = "," in text
     has_dot = "." in text
 
@@ -26,18 +26,17 @@ def _normalize_separators(text: str) -> str:
     if has_dot:
         parts = text.split(".")
         if len(parts) > 2 or (len(parts) == 2 and len(parts[1]) == 3 and len(parts[0]) <= 3):
-            # 1.234 / 1.234.567 tratados como separador de milhar
+            # 1.234 and 1.234.567 are treated as thousands separators
             return "".join(parts)
 
     return text
 
 
 def parse_price(value: str | int | float | Decimal | None) -> Decimal | None:
-    """Converte um valor monetário bruto em Decimal com duas casas.
+    """Convert a raw monetary value into a two-decimal `Decimal`.
 
-    Aceita ``"R$ 12,90"``, ``"1.234,56"``, ``"12.90"``, ``float``, ``int`` e
-    ``Decimal``. Retorna ``None`` para entradas ausentes, vazias, inválidas ou
-    negativas.
+    Accepts `"R$ 12,90"`, `"1.234,56"`, `"12.90"`, `float`, `int`, and `Decimal`.
+    Returns `None` for missing, empty, invalid, or negative inputs.
     """
     if value is None or isinstance(value, bool):
         return None
@@ -79,7 +78,7 @@ def parse_price(value: str | int | float | Decimal | None) -> Decimal | None:
 def calculate_discount_pct(
     current_price: Decimal | None, previous_price: Decimal | None
 ) -> Decimal | None:
-    """Calcula o desconto percentual apenas quando há redução real de preço."""
+    """Calculate the discount percentage only when the price actually decreased."""
     if current_price is None or previous_price is None:
         return None
     if current_price <= 0 or previous_price <= current_price:

@@ -1,3 +1,5 @@
+"""Application settings loaded from the environment and the `.env` file."""
+
 from functools import lru_cache
 from pathlib import Path
 
@@ -6,19 +8,21 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
+    """Typed application configuration."""
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
         extra="ignore",
     )
 
-    app_name: str = "Plataforma de Ofertas - São Carlos/SP"
+    app_name: str = "Offers Platform - São Carlos/SP"
     app_env: str = "development"
     log_level: str = "INFO"
 
-    database_path: Path = Path("data/ofertas.db")
+    database_path: Path = Path("data/offers.db")
 
-    scraper_user_agent: str = "OfertasSaoCarlosBot/0.1 (+contato@exemplo.com.br)"
+    scraper_user_agent: str = "OffersSaoCarlosBot/0.1 (+contact@example.com)"
     scraper_min_delay_seconds: float = Field(default=2.5, ge=0.0)
     scraper_max_delay_seconds: float = Field(default=4.5, ge=0.0)
     scraper_timeout_ms: int = Field(default=30_000, ge=1_000)
@@ -34,4 +38,5 @@ class Settings(BaseSettings):
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
+    """Return the cached application settings instance."""
     return Settings()
