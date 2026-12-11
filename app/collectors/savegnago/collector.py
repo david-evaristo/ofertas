@@ -124,6 +124,7 @@ class SavegnagoCollector(SupermarketCollector):
     """
     SCROLL_STEPS: ClassVar[int] = 8
     SCROLL_DELTA_PX: ClassVar[int] = 2500
+    RETRY_DELAYS_SECONDS: ClassVar[tuple[float, ...]] = (3.0, 8.0)
 
     @property
     def base_url(self) -> str:
@@ -275,11 +276,7 @@ class SavegnagoCollector(SupermarketCollector):
 
         logger.info("Visiting showcase page: %s", showcase_url)
         try:
-            await page.goto(
-                showcase_url,
-                wait_until="domcontentloaded",
-                timeout=self.settings.scraper_timeout_ms,
-            )
+            await self._goto_with_retry(page, showcase_url)
         except Exception as exc:  # noqa: BLE001 - continue with fixed listings
             logger.warning("Failed to load showcase %s: %s", showcase_url, exc)
             failures.append(exc)
@@ -343,11 +340,7 @@ class SavegnagoCollector(SupermarketCollector):
 
             before_count = len(collected)
             try:
-                await page.goto(
-                    page_url,
-                    wait_until="domcontentloaded",
-                    timeout=self.settings.scraper_timeout_ms,
-                )
+                await self._goto_with_retry(page, page_url)
             except Exception as exc:  # noqa: BLE001 - stop this listing, keep others
                 logger.warning("Failed to load %s: %s", page_url, exc)
                 if page_number == 1:
@@ -404,6 +397,31 @@ class SavegnagoCollector(SupermarketCollector):
                 raw_total,
                 records_filtered,
             )
+
+    async def _goto_with_retry(self, page: Page, url: str) -> None:
+        """Navigate to `url`, retrying transient failures with backoff."""
+        total_attempts = len(self.RETRY_DELAYS_SECONDS) + 1
+        for attempt in range(1, total_attempts + 1):
+            try:
+                await page.goto(
+                    url,
+                    wait_until="domcontentloaded",
+                    timeout=self.settings.scraper_timeout_ms,
+                )
+                return
+            except Exception as exc:  # noqa: BLE001 - retried below, re-raised last
+                if attempt >= total_attempts:
+                    raise
+                delay = self.RETRY_DELAYS_SECONDS[attempt - 1]
+                logger.warning(
+                    "Failed to load %s (attempt %d/%d): %s; retrying in %.1fs",
+                    url,
+                    attempt,
+                    total_attempts,
+                    exc,
+                    delay,
+                )
+                await asyncio.sleep(delay)
 
     async def _drain_tasks(self, tasks: set[asyncio.Task[object]]) -> list[ResponseStats]:
         """Wait for all pending GraphQL response parsing tasks to finish."""

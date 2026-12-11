@@ -371,14 +371,17 @@ class _FakePage:
         responses_by_url: dict[str, list[dict[str, Any]]],
         *,
         failing_urls: set[str] | None = None,
+        fail_once_urls: set[str] | None = None,
         cluster_hrefs: list[str] | None = None,
     ) -> None:
         """Configure per-URL payloads, failures, and showcase links."""
         self.url = "about:blank"
         self.mouse = _FakeMouse()
         self.visited: list[str] = []
+        self.attempts: dict[str, int] = {}
         self._responses_by_url = responses_by_url
         self._failing_urls = failing_urls or set()
+        self._fail_once_urls = fail_once_urls or set()
         self._cluster_hrefs = cluster_hrefs or []
         self._listeners: list[Any] = []
 
@@ -396,7 +399,10 @@ class _FakePage:
         """Simulate navigation and emit configured GraphQL responses."""
         self.visited.append(url)
         self.url = url
-        if url in self._failing_urls:
+        self.attempts[url] = self.attempts.get(url, 0) + 1
+        if url in self._failing_urls or (
+            url in self._fail_once_urls and self.attempts[url] == 1
+        ):
             raise RuntimeError(f"Simulated navigation failure for {url}")
         for body in self._responses_by_url.get(url, []):
             op = "productSearchV3" if "productSearch" in body.get("data", {}) else "Products"
@@ -436,6 +442,31 @@ def _search_payload(*product_ids: str) -> dict[str, Any]:
     }
 
 
+async def test_goto_with_retry_recovers_from_transient_failure() -> None:
+    """Retry a navigation that fails once and succeed on the next attempt."""
+    collector = SavegnagoCollector()
+    collector.RETRY_DELAYS_SECONDS = (0.0, 0.0)
+    url = "https://www.savegnago.com.br/ofertas-da-semana"
+    page = _FakePage({}, fail_once_urls={url})
+
+    await collector._goto_with_retry(page, url)  # type: ignore[arg-type]
+
+    assert page.attempts[url] == 2
+
+
+async def test_goto_with_retry_raises_after_all_attempts() -> None:
+    """Give up after the configured extra attempts when navigation keeps failing."""
+    collector = SavegnagoCollector()
+    collector.RETRY_DELAYS_SECONDS = (0.0, 0.0)
+    url = "https://www.savegnago.com.br/ofertas-da-semana"
+    page = _FakePage({}, failing_urls={url})
+
+    with pytest.raises(RuntimeError, match="Simulated navigation failure"):
+        await collector._goto_with_retry(page, url)  # type: ignore[arg-type]
+
+    assert page.attempts[url] == 3
+
+
 async def test_collect_pages_stops_when_no_new_items_and_continues_after_failure() -> None:
     """Stop paginating a listing on empty pages and continue when one listing fails."""
     settings = Settings(
@@ -446,6 +477,7 @@ async def test_collect_pages_stops_when_no_new_items_and_continues_after_failure
     )
     collector = SavegnagoCollector(settings)
     collector.SCROLL_STEPS = 0
+    collector.RETRY_DELAYS_SECONDS = (0.0, 0.0)
     policy = RobotsPolicy("User-agent: *\nAllow: /", "OffersSaoCarlosBot")
 
     page = _FakePage(
@@ -486,6 +518,7 @@ async def test_collect_pages_continues_after_fully_duplicated_page() -> None:
     )
     collector = SavegnagoCollector(settings)
     collector.SCROLL_STEPS = 0
+    collector.RETRY_DELAYS_SECONDS = (0.0, 0.0)
     policy = RobotsPolicy("User-agent: *\nAllow: /", "OffersSaoCarlosBot")
 
     page = _FakePage(
@@ -513,6 +546,7 @@ async def test_collect_pages_respects_savegnago_max_pages() -> None:
     )
     collector = SavegnagoCollector(settings)
     collector.SCROLL_STEPS = 0
+    collector.RETRY_DELAYS_SECONDS = (0.0, 0.0)
     policy = RobotsPolicy("User-agent: *\nAllow: /", "OffersSaoCarlosBot")
 
     page = _FakePage(
