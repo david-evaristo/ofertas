@@ -4,6 +4,7 @@ import sqlite3
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request, status
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.api.deps import DbConnection
@@ -23,6 +24,12 @@ def create_app(database_path: Path | str | None = None) -> FastAPI:
     )
     app.state.database_path = (
         settings.database_path if database_path is None else Path(database_path)
+    )
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.cors_origins,
+        allow_methods=["GET", "OPTIONS"],
+        allow_headers=["*"],
     )
 
     @app.get("/health", response_model=HealthOut, tags=["health"])

@@ -49,6 +49,19 @@ class Settings(BaseSettings):
 
     api_default_limit: int = Field(default=20, ge=1, le=100)
     api_max_limit: int = Field(default=100, ge=1, le=500)
+    api_cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
+
+    @property
+    def cors_origins(self) -> list[str]:
+        """Return configured CORS origins without empty entries or duplicates."""
+        origins: list[str] = []
+        seen: set[str] = set()
+        for part in self.api_cors_origins.split(","):
+            origin = part.strip()
+            if origin and origin not in seen:
+                seen.add(origin)
+                origins.append(origin)
+        return origins
 
 
 @lru_cache(maxsize=1)

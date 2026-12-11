@@ -239,3 +239,16 @@ def test_offer_price_change_deactivates_previous_offer(
 
     history = client.get(f"/products/{product['id']}").json()["price_history"]
     assert len(history) == 2
+
+
+def test_cors_allows_configured_frontend_origin(client: TestClient) -> None:
+    """Return CORS headers for configured frontend origins on GET requests."""
+    origin = "http://localhost:5173"
+    response = client.get("/health", headers={"Origin": origin})
+
+    assert response.status_code == 200
+    assert response.headers.get("access-control-allow-origin") == origin
+
+    disallowed = client.get("/health", headers={"Origin": "https://evil.example.com"})
+    assert disallowed.status_code == 200
+    assert disallowed.headers.get("access-control-allow-origin") is None
