@@ -7,9 +7,9 @@
 [![SQLite](https://img.shields.io/badge/SQLite-WAL-003B57.svg?logo=sqlite&logoColor=white)](https://www.sqlite.org/)
 [![Playwright](https://img.shields.io/badge/Playwright-1.66+-2EAD33.svg?logo=playwright&logoColor=white)](https://playwright.dev/)
 [![Ruff](https://img.shields.io/badge/code%20style-ruff-000000.svg)](https://github.com/astral-sh/ruff)
-[![Tests](https://img.shields.io/badge/tests-86%20passed-brightgreen.svg)](#-testes)
+[![Tests](https://img.shields.io/badge/tests-102%20passed-brightgreen.svg)](#-testes)
 
-**Backend em Python para coleta, normalização, armazenamento e consulta de promoções de supermercados de São Carlos/SP, começando pelo Savegnago.**
+**Backend em Python para coleta, normalização, armazenamento e consulta de promoções de supermercados de São Carlos/SP, com coletores para Savegnago e Jaú Serve.**
 
 [Visão geral](#-visão-geral) • [Arquitetura](#-arquitetura) • [Estrutura](#-estrutura-do-projeto) • [Quickstart](#-quickstart) • [CLI](#-cli) • [API](#-api-rest) • [Configuração](#-configuração) • [Testes](#-testes)
 
@@ -22,6 +22,8 @@
 O projeto mantém um catálogo local de ofertas de supermercados, com histórico de preços e uma API REST somente leitura. A coleta é desacoplada da API e roda exclusivamente pela CLI, de forma agendável.
 
 O Savegnago usa **VTEX IO** e carrega os produtos via GraphQL (`operationName=Products`). O coletor intercepta passivamente essas respostas usando Playwright, respeita o `robots.txt` e persiste tudo em **SQLite** com deduplicação e histórico.
+
+O Jaú Serve usa **Salesforce Commerce Cloud (Demandware)** e renderiza os produtos no HTML. O coletor seleciona as lojas de São Carlos por CEP, percorre a categoria de promoções (`Rotina`) e extrai os tiles do DOM com Playwright. Como o e-commerce não publica `robots.txt` (HTTP 404), o coletor registra um aviso e segue com acesso irrestrito.
 
 ```text
 Coletor (Playwright) → RawOffer → Processamento → OfferIn → SQLite → API REST (FastAPI)
@@ -102,6 +104,9 @@ ofertas/
 │   ├── collectors/
 │   │   ├── base.py                # ABC + guarda de robots.txt
 │   │   ├── registry.py            # Registro dinâmico por slug
+│   │   ├── jauserve/
+│   │   │   ├── collector.py        # Playwright + lojas por CEP + paginação
+│   │   │   └── parser.py           # Tiles do DOM -> RawOffer
 │   │   └── savegnago/
 │   │       ├── collector.py        # Playwright + interceptação GraphQL
 │   │       └── parser.py           # Payload VTEX -> RawOffer
@@ -179,6 +184,9 @@ uv run python -m app.cli init-db
 # Coleta e persiste as ofertas do Savegnago
 uv run python -m app.cli collect savegnago
 
+# Coleta as ofertas do Jaú Serve para as duas lojas de São Carlos
+uv run python -m app.cli collect jauserve
+
 # Mostra totais do catálogo e últimas execuções
 uv run python -m app.cli status
 ```
@@ -210,6 +218,7 @@ O script abre o navegador, pede para informar o CEP no site e salva o novo `stat
 |---|---|
 | `uv run python -m app.cli init-db` | Cria o schema no banco configurado. |
 | `uv run python -m app.cli collect savegnago` | Executa o coletor, normaliza e persiste; audita em `scrape_runs`. |
+| `uv run python -m app.cli collect jauserve` | Coleta as duas lojas de São Carlos, uma `scrape_run` por loja. |
 | `uv run python -m app.cli status` | Exibe totais do catálogo e as últimas execuções. |
 
 Os logs saem no `stdout` com timestamp. Ajuste no `.env`:
@@ -313,6 +322,8 @@ curl 'http://127.0.0.1:8000/products/13'
 
 - O `robots.txt` é buscado e interpretado antes de qualquer navegação.
 - Apenas rotas permitidas são acessadas: `/promocoes`, `/ofertas-da-semana`, `/descontos-save-ganhe` e `/ofertas-exclusivas-online`.
+- No Jaú Serve, a ausência de `robots.txt` (HTTP 404) é registrada e tratada como acesso irrestrito; todas as URLs continuam validadas contra o host do site.
+- A coleta do Jaú Serve seleciona cada CEP configurado com `Delivery-SetPickupStore`, percorre a categoria `Rotina` e segue o botão "carregar mais" até o total de produtos.
 - A coleta é passiva: o coletor não dispara queries GraphQL próprias; apenas lê as respostas que a página já emite.
 - Há delays aleatórios entre scrolls para reduzir carga no site.
 - O parser ignora produtos sem nome ou preço e a ingestão marca a execução como `partial` quando alguma oferta não pode ser normalizada.
@@ -338,6 +349,8 @@ Todas as variáveis são carregadas do `.env` via `pydantic-settings`. Use [`.en
 | `SAVEGNAGO_BASE_URL` | `https://www.savegnago.com.br` | Site alvo. |
 | `SAVEGNAGO_CEP` | `13563-150` | CEP/região monitorada. |
 | `SAVEGNAGO_STORAGE_STATE` | `recon_out/state.json` | Sessão regional do Savegnago. |
+| `JAUSERVE_BASE_URL` | `https://www.jauserve.com.br` | Site alvo. |
+| `JAUSERVE_STORE_POSTCODES` | `13560-190,13560-462` | CEPs das lojas monitoradas (separados por vírgula). |
 | `API_DEFAULT_LIMIT` | `20` | Limite padrão de paginação. |
 | `API_MAX_LIMIT` | `100` | Limite máximo de paginação. |
 
@@ -349,7 +362,7 @@ Todas as variáveis são carregadas do `.env` via `pydantic-settings`. Use [`.en
 ## 🧪 Testes
 
 ```bash
-# Suíte completa (86 testes, sem acesso à rede)
+# Suíte completa (102 testes, sem acesso à rede)
 uv run pytest
 
 # Um arquivo específico
@@ -366,7 +379,7 @@ uv run ruff check .
 |---|---|
 | Schema e configuração | [`tests/unit/test_schema.py`](tests/unit/test_schema.py) |
 | Preços e normalização | [`tests/unit/test_prices.py`](tests/unit/test_prices.py), [`tests/unit/test_normalizer.py`](tests/unit/test_normalizer.py) |
-| Parser e coletor | [`tests/unit/test_savegnago_parser.py`](tests/unit/test_savegnago_parser.py) |
+| Parser e coletor | [`tests/unit/test_savegnago_parser.py`](tests/unit/test_savegnago_parser.py), [`tests/unit/test_jauserve_parser.py`](tests/unit/test_jauserve_parser.py) |
 | Repositórios | [`tests/integration/test_repositories.py`](tests/integration/test_repositories.py) |
 | Ingestão e CLI | [`tests/integration/test_ingestion.py`](tests/integration/test_ingestion.py) |
 | API REST | [`tests/integration/test_api.py`](tests/integration/test_api.py) |

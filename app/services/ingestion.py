@@ -26,6 +26,8 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_CITY = "Sao Carlos"
 
+_DISPLAY_NAMES = {"jauserve": "Jau Serve"}
+
 
 @dataclass(frozen=True)
 class IngestionReport:
@@ -44,14 +46,20 @@ class IngestionReport:
 
 def _display_name(slug: str) -> str:
     """Build a human-readable supermarket name from its slug."""
+    mapped = _DISPLAY_NAMES.get(slug)
+    if mapped is not None:
+        return mapped
     return slug.replace("-", " ").replace("_", " ").title()
 
 
-def _region_key(slug: str, settings: Settings) -> str | None:
-    """Return the configured store region key for a supermarket slug."""
+def _region_keys(slug: str, settings: Settings) -> list[str | None]:
+    """Return the configured store region keys for a supermarket slug."""
     if slug == "savegnago":
-        return settings.savegnago_cep
-    return None
+        return [settings.savegnago_cep]
+    if slug == "jauserve":
+        postcodes = settings.jauserve_postcodes
+        return list(postcodes) if postcodes else [None]
+    return [None]
 
 
 def ensure_catalog_entry(
@@ -59,10 +67,10 @@ def ensure_catalog_entry(
     slug: str,
     *,
     website: str,
+    region_keys: Sequence[str | None],
     city: str = DEFAULT_CITY,
-    region_key: str | None = None,
-) -> tuple[int, int | None]:
-    """Upsert the supermarket and its regional store, returning their ids."""
+) -> tuple[int, list[tuple[str | None, int | None]]]:
+    """Upsert the supermarket and its regional stores, returning their ids."""
     name = _display_name(slug)
     supermarket_id = SupermarketRepository(conn).upsert(
         slug=slug,
@@ -71,15 +79,64 @@ def ensure_catalog_entry(
         city=city,
     )
 
-    store_id = None
-    if region_key is not None:
-        store_id = StoreRepository(conn).upsert(
-            supermarket_id=supermarket_id,
-            region_key=region_key,
-            name=f"{name} {city}",
-            city=city,
-        )
-    return supermarket_id, store_id
+    stores: list[tuple[str | None, int | None]] = []
+    for region_key in region_keys:
+        store_id = None
+        if region_key is not None:
+            store_name = f"{name} {city}"
+            if len(region_keys) > 1:
+                store_name = f"{store_name} ({region_key})"
+            store_id = StoreRepository(conn).upsert(
+                supermarket_id=supermarket_id,
+                region_key=region_key,
+                name=store_name,
+                city=city,
+            )
+        stores.append((region_key, store_id))
+    return supermarket_id, stores
+
+
+def _group_offers_by_region(
+    raw_offers: Sequence[RawOffer],
+    region_keys: Sequence[str | None],
+) -> dict[str | None, list[RawOffer]]:
+    """Split collected offers by their store region, defaulting to the first one."""
+    grouped: dict[str | None, list[RawOffer]] = {key: [] for key in region_keys}
+    primary = region_keys[0]
+    for raw in raw_offers:
+        key = raw.store_region_key if raw.store_region_key is not None else primary
+        if key not in grouped:
+            logger.warning(
+                "Offer region %r is not configured; assigning it to %r",
+                key,
+                primary,
+            )
+            key = primary
+        grouped[key].append(raw)
+    return grouped
+
+
+def _merge_reports(
+    supermarket_slug: str,
+    region_key: str | None,
+    reports: Sequence[IngestionReport],
+) -> IngestionReport:
+    """Aggregate one report per store into the report returned to the caller."""
+    status: ScrapeRunStatus = "success"
+    if any(report.status == "partial" for report in reports):
+        status = "partial"
+
+    return IngestionReport(
+        supermarket_slug=supermarket_slug,
+        store_region_key=region_key,
+        run_id=reports[0].run_id,
+        status=status,
+        items_found=sum(report.items_found for report in reports),
+        items_new=sum(report.items_new for report in reports),
+        items_updated=sum(report.items_updated for report in reports),
+        items_deactivated=sum(report.items_deactivated for report in reports),
+        parse_errors=sum(report.parse_errors for report in reports),
+    )
 
 
 def _apply_region_key(raw: RawOffer, region_key: str | None) -> RawOffer:
@@ -202,45 +259,50 @@ async def run_collection(
     """
     settings = settings or get_settings()
     collector = collector or get_collector(slug, settings)
-    region_key = _region_key(slug, settings)
+    region_keys = _region_keys(slug, settings)
 
     logger.info("Starting collection for %s at %s", slug, collector.base_url)
-    supermarket_id, store_id = ensure_catalog_entry(
+    supermarket_id, stores = ensure_catalog_entry(
         conn,
         slug,
         website=collector.base_url,
-        region_key=region_key,
+        region_keys=region_keys,
     )
     logger.info(
-        "Catalog ready for %s: supermarket_id=%d store_id=%s region=%s",
+        "Catalog ready for %s: supermarket_id=%d regions=%s",
         slug,
         supermarket_id,
-        store_id,
-        region_key,
+        [region_key for region_key, _ in stores],
     )
 
     runs = ScrapeRunRepository(conn)
-    run_id = runs.start(supermarket_id, store_id)
+    run_ids = [runs.start(supermarket_id, store_id) for _, store_id in stores]
     conn.commit()
-    logger.info("Created scrape run %d", run_id)
+    logger.info("Created scrape run(s): %s", run_ids)
 
     try:
         raw_offers = await collector.collect()
         logger.info("Collected %d raw offers from %s", len(raw_offers), slug)
-        report = ingest_raw_offers(
-            conn,
-            raw_offers,
-            supermarket_slug=slug,
-            store_region_key=region_key,
-            supermarket_id=supermarket_id,
-            store_id=store_id,
-            run_id=run_id,
-        )
+        grouped = _group_offers_by_region(raw_offers, region_keys)
+        reports: list[IngestionReport] = []
+        for (region_key, store_id), run_id in zip(stores, run_ids, strict=True):
+            reports.append(
+                ingest_raw_offers(
+                    conn,
+                    grouped[region_key],
+                    supermarket_slug=slug,
+                    store_region_key=region_key,
+                    supermarket_id=supermarket_id,
+                    store_id=store_id,
+                    run_id=run_id,
+                )
+            )
         conn.commit()
-        return report
+        return _merge_reports(slug, region_keys[0], reports)
     except Exception as exc:  # noqa: BLE001 - audit any failure before re-raising
         conn.rollback()
-        runs.finish(run_id, status="failed", error=str(exc))
+        for run_id in run_ids:
+            runs.finish(run_id, status="failed", error=str(exc))
         conn.commit()
-        logger.exception("Collection run %s for %s failed", run_id, slug)
+        logger.exception("Collection run(s) %s for %s failed", run_ids, slug)
         raise

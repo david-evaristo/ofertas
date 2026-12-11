@@ -57,6 +57,26 @@ def raw_offers() -> list[RawOffer]:
     )
 
 
+class JauServeStubCollector(SupermarketCollector):
+    """Collector that returns prepared Jaú Serve offers for two store regions."""
+
+    slug = "jauserve"
+
+    def __init__(self, settings: Settings, offers: list[RawOffer]) -> None:
+        """Store the offers the stub should return."""
+        super().__init__(settings)
+        self._offers = offers
+
+    @property
+    def base_url(self) -> str:
+        """Return the Jaú Serve site root."""
+        return "https://www.jauserve.com.br"
+
+    async def collect(self) -> list[RawOffer]:
+        """Return the prepared offers."""
+        return list(self._offers)
+
+
 class StubCollector(SupermarketCollector):
     """Collector that returns prepared offers without touching the network."""
 
@@ -127,6 +147,68 @@ async def test_run_collection_persists_fixture_and_audits(
     assert run.items_new == len(raw_offers)
     assert run.items_updated == 0
     assert run.error is None
+
+
+async def test_run_collection_persists_two_jauserve_stores(
+    conn: sqlite3.Connection,
+    settings: Settings,
+) -> None:
+    """Create one store per configured postcode and link offers to each one."""
+    offers = [
+        RawOffer(
+            supermarket_slug="jauserve",
+            store_region_key="13560-190",
+            external_id="centro-1",
+            name="Product Centro",
+            raw_current_price="10.00",
+            source_url="https://www.jauserve.com.br/centro-1.html",
+        ),
+        RawOffer(
+            supermarket_slug="jauserve",
+            store_region_key="13560-462",
+            external_id="avenida-1",
+            name="Product Avenida",
+            raw_current_price="12.00",
+            source_url="https://www.jauserve.com.br/avenida-1.html",
+        ),
+    ]
+    collector = JauServeStubCollector(settings, offers)
+
+    report = await run_collection(
+        conn, "jauserve", settings=settings, collector=collector
+    )
+
+    assert report.status == "success"
+    assert report.items_found == 2
+    assert report.items_new == 2
+    assert report.items_deactivated == 0
+
+    supermarket = SupermarketRepository(conn).get_by_slug("jauserve")
+    assert supermarket is not None
+    assert supermarket.name == "Jau Serve"
+
+    stores = StoreRepository(conn).list_by_supermarket(supermarket.id)
+    assert {store.region_key for store in stores} == {"13560-190", "13560-462"}
+    assert all("Jau Serve" in store.name for store in stores)
+
+    rows = conn.execute(
+        """
+        SELECT p.external_id, s.region_key
+        FROM offers o
+        JOIN products p ON p.id = o.product_id
+        JOIN stores s ON s.id = o.store_id
+        WHERE o.is_active = 1
+        """
+    ).fetchall()
+    assert {row["external_id"]: row["region_key"] for row in rows} == {
+        "centro-1": "13560-190",
+        "avenida-1": "13560-462",
+    }
+
+    runs = ScrapeRunRepository(conn).list_recent()
+    assert len(runs) == 2
+    assert {run.store_id for run in runs} == {store.id for store in stores}
+    assert all(run.status == "success" for run in runs)
 
 
 async def test_run_collection_is_idempotent(

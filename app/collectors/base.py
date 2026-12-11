@@ -1,5 +1,6 @@
 """Base collector interface and strict `robots.txt` enforcement."""
 
+import logging
 from abc import ABC, abstractmethod
 from typing import ClassVar
 from urllib.parse import urljoin, urlparse
@@ -9,6 +10,16 @@ from protego import Protego
 from app.config import Settings, get_settings
 from app.domain.exceptions import CollectorError, RobotsDisallowedError
 from app.domain.schemas import RawOffer
+
+logger = logging.getLogger(__name__)
+
+MISSING_ROBOTS_STATUSES = frozenset({404, 410})
+
+
+def unrestricted_robots(user_agent: str) -> "RobotsPolicy":
+    """Return a policy that allows every URL when `robots.txt` is unavailable."""
+    logger.warning("robots.txt is unavailable; assuming unrestricted access")
+    return RobotsPolicy("", user_agent)
 
 
 class RobotsPolicy:
