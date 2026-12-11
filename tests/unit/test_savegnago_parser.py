@@ -13,6 +13,7 @@ from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 from app.collectors.base import RobotsPolicy, SupermarketCollector
 from app.collectors.registry import CollectorRegistry, get_collector, registry
 from app.collectors.savegnago.collector import (
+    ResponseStats,
     SavegnagoCollector,
     build_page_url,
     count_response_products,
@@ -517,10 +518,29 @@ def _search_payload(*product_ids: str) -> dict[str, Any]:
     }
 
 
+async def test_drain_tasks_collects_already_completed_tasks() -> None:
+    """Keep completed parsing tasks in the set until their stats are collected."""
+
+    async def handler() -> ResponseStats:
+        """Return a stats object for an already finished response."""
+        return ResponseStats(raw_count=24, records_filtered=245)
+
+    collector = SavegnagoCollector()
+    task = asyncio.create_task(handler())
+    await task
+    tasks = {task}
+
+    stats = await collector._drain_tasks(tasks)
+
+    assert stats == [ResponseStats(raw_count=24, records_filtered=245)]
+    assert tasks == set()
+
+
 async def test_goto_with_retry_recovers_from_transient_failure() -> None:
     """Retry a navigation that fails once and succeed on the next attempt."""
     collector = SavegnagoCollector()
     collector.RETRY_DELAYS_SECONDS = (0.0, 0.0)
+    collector.NUDGE_DELAY_SECONDS = 0.0
     url = "https://www.savegnago.com.br/ofertas-da-semana"
     page = _FakePage({}, fail_once_urls={url})
 
@@ -533,6 +553,7 @@ async def test_goto_with_retry_raises_after_all_attempts() -> None:
     """Give up after the configured extra attempts when navigation keeps failing."""
     collector = SavegnagoCollector()
     collector.RETRY_DELAYS_SECONDS = (0.0, 0.0)
+    collector.NUDGE_DELAY_SECONDS = 0.0
     url = "https://www.savegnago.com.br/ofertas-da-semana"
     page = _FakePage({}, failing_urls={url})
 
@@ -568,6 +589,7 @@ async def test_load_listing_page_treats_timeout_as_empty_listing() -> None:
     )
     collector = SavegnagoCollector(settings)
     collector.SCROLL_STEPS = 0
+    collector.NUDGE_DELAY_SECONDS = 0.0
     url = "https://www.savegnago.com.br/descontos-save-ganhe"
     page = _FakePage({})
 
@@ -589,6 +611,7 @@ async def test_collect_pages_stops_when_no_new_items_and_continues_after_failure
     collector = SavegnagoCollector(settings)
     collector.SCROLL_STEPS = 0
     collector.RETRY_DELAYS_SECONDS = (0.0, 0.0)
+    collector.NUDGE_DELAY_SECONDS = 0.0
     policy = RobotsPolicy("User-agent: *\nAllow: /", "OffersSaoCarlosBot")
 
     page = _FakePage(
@@ -630,6 +653,7 @@ async def test_collect_pages_skips_showcase_when_disabled() -> None:
     collector = SavegnagoCollector(settings)
     collector.SCROLL_STEPS = 0
     collector.RETRY_DELAYS_SECONDS = (0.0, 0.0)
+    collector.NUDGE_DELAY_SECONDS = 0.0
     policy = RobotsPolicy("User-agent: *\nAllow: /", "OffersSaoCarlosBot")
 
     page = _FakePage(
@@ -659,6 +683,7 @@ async def test_collect_pages_continues_after_fully_duplicated_page() -> None:
     collector = SavegnagoCollector(settings)
     collector.SCROLL_STEPS = 0
     collector.RETRY_DELAYS_SECONDS = (0.0, 0.0)
+    collector.NUDGE_DELAY_SECONDS = 0.0
     policy = RobotsPolicy("User-agent: *\nAllow: /", "OffersSaoCarlosBot")
 
     page = _FakePage(
@@ -687,6 +712,7 @@ async def test_collect_pages_respects_savegnago_max_pages() -> None:
     collector = SavegnagoCollector(settings)
     collector.SCROLL_STEPS = 0
     collector.RETRY_DELAYS_SECONDS = (0.0, 0.0)
+    collector.NUDGE_DELAY_SECONDS = 0.0
     policy = RobotsPolicy("User-agent: *\nAllow: /", "OffersSaoCarlosBot")
 
     page = _FakePage(

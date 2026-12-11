@@ -126,6 +126,7 @@ class SavegnagoCollector(SupermarketCollector):
     SCROLL_STEPS: ClassVar[int] = 3
     FALLBACK_SCROLL_STEPS: ClassVar[int] = 2
     SCROLL_DELTA_PX: ClassVar[int] = 2500
+    NUDGE_DELAY_SECONDS: ClassVar[float] = 0.5
     RETRY_DELAYS_SECONDS: ClassVar[tuple[float, ...]] = (3.0, 8.0)
 
     @property
@@ -213,7 +214,6 @@ class SavegnagoCollector(SupermarketCollector):
                 self._handle_response(response, source_url, collected)
             )
             tasks.add(task)
-            task.add_done_callback(tasks.discard)
 
         page.on("response", on_response)
         try:
@@ -429,6 +429,8 @@ class SavegnagoCollector(SupermarketCollector):
                 timeout=self.settings.savegnago_response_timeout_ms,
             ) as response_info:
                 await self._goto_with_retry(page, url)
+                await page.mouse.wheel(0, self.SCROLL_DELTA_PX)
+                await asyncio.sleep(self.NUDGE_DELAY_SECONDS)
             await response_info.value
         except PlaywrightTimeoutError:
             logger.info(
@@ -468,7 +470,10 @@ class SavegnagoCollector(SupermarketCollector):
         """Wait for all pending GraphQL response parsing tasks to finish."""
         stats: list[ResponseStats] = []
         while tasks:
-            results = await asyncio.gather(*list(tasks), return_exceptions=True)
+            batch = list(tasks)
+            results = await asyncio.gather(*batch, return_exceptions=True)
+            for task in batch:
+                tasks.discard(task)
             for result in results:
                 if isinstance(result, ResponseStats):
                     stats.append(result)
