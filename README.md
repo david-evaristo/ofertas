@@ -7,11 +7,11 @@
 [![SQLite](https://img.shields.io/badge/SQLite-WAL-003B57.svg?logo=sqlite&logoColor=white)](https://www.sqlite.org/)
 [![Playwright](https://img.shields.io/badge/Playwright-1.66+-2EAD33.svg?logo=playwright&logoColor=white)](https://playwright.dev/)
 [![Ruff](https://img.shields.io/badge/code%20style-ruff-000000.svg)](https://github.com/astral-sh/ruff)
-[![Tests](https://img.shields.io/badge/tests-122%20passed-brightgreen.svg)](#-testes)
+[![Tests](https://img.shields.io/badge/tests-123%20passed-brightgreen.svg)](#-testes)
 
 **Backend em Python para coleta, normalização, armazenamento e consulta de promoções de supermercados de São Carlos/SP, com coletores para Savegnago e Jaú Serve.**
 
-[Visão geral](#-visão-geral) • [Arquitetura](#-arquitetura) • [Estrutura](#-estrutura-do-projeto) • [Quickstart](#-quickstart) • [CLI](#-cli) • [API](#-api-rest) • [Configuração](#-configuração) • [Testes](#-testes)
+[Visão geral](#-visão-geral) • [Arquitetura](#-arquitetura) • [Estrutura](#-estrutura-do-projeto) • [Quickstart](#-quickstart) • [CLI](#-cli) • [API](#-api-rest) • [Frontend](#-frontend) • [Configuração](#-configuração) • [Testes](#-testes)
 
 </div>
 
@@ -256,19 +256,25 @@ uv run uvicorn app.api.main:app --reload
 | `GET` | `/health` | Status da API e conectividade com o SQLite. |
 | `GET` | `/supermarkets` | Supermercados cadastrados. |
 | `GET` | `/supermarkets/{slug}/stores` | Lojas/regiões monitoradas de uma rede. |
-| `GET` | `/categories` | Categorias com contagem de ofertas ativas. |
+| `GET` | `/categories` | Categorias com contagem de ofertas ativas; `only_comparable=true` restringe às categorias com produtos comparáveis por EAN. |
 | `GET` | `/products` | Produtos com oferta ativa e filtros. |
+| `GET` | `/products/compare` | Comparação de preços por EAN entre supermercados. |
 | `GET` | `/products/{id}` | Produto, oferta ativa e histórico recente. |
+| `GET` | `/products/{id}/compare` | Comparação de um produto específico entre supermercados. |
 | `GET` | `/offers` | Ofertas com filtros, ordenação e paginação. |
 
 ### Filtros
 
 | Endpoint | Parâmetros |
 |---|---|
+| `/categories` | `only_comparable`, `supermarket`, `min_supermarkets`, `limit`, `offset` |
 | `/products` | `q`, `category`, `supermarket`, `min_price`, `max_price`, `only_discounted`, `limit`, `offset` |
+| `/products/compare` | `q`, `category`, `supermarket`, `min_supermarkets`, `sort`, `limit`, `offset` |
 | `/offers` | `q`, `category`, `supermarket`, `min_price`, `max_price`, `active`, `sort`, `limit`, `offset` |
 
-`sort` aceita `discount_desc` (padrão) ou `price_asc`. Todas as listagens retornam o envelope:
+`sort` de `/offers` aceita `discount_desc` (padrão) ou `price_asc`. Em
+`/products/compare`, aceita `savings_pct_desc` (padrão), `savings_desc` ou
+`min_price_asc`. Todas as listagens retornam o envelope:
 
 ```json
 {
@@ -293,7 +299,49 @@ curl 'http://127.0.0.1:8000/offers?q=dove&min_price=10&max_price=20'
 
 # Detalhe com histórico de preços
 curl 'http://127.0.0.1:8000/products/13'
+
+# Comparação entre supermercados
+curl 'http://127.0.0.1:8000/products/compare?min_supermarkets=2&limit=5'
+
+# Categorias com produtos realmente comparáveis
+curl 'http://127.0.0.1:8000/categories?only_comparable=true'
 ```
+
+---
+
+## 🖥️ Frontend
+
+O SPA fica em `frontend/` e usa React, Vite, TypeScript e Tailwind. Ele consome a
+API somente leitura e expõe as rotas:
+
+| Rota | Tela |
+|---|---|
+| `/` | Catálogo de ofertas com filtros e paginação. |
+| `/comparar` | Comparação de preços por EAN entre supermercados. |
+| `/produtos/:id` | Detalhe do produto, histórico e comparação entre redes. |
+| `/categorias` | Categorias com contagem de ofertas. |
+| `/supermercados` | Redes e lojas monitoradas. |
+
+```bash
+cd frontend
+npm install
+npm run dev      # http://127.0.0.1:5173
+npm run lint
+npm run test
+npm run build
+```
+
+O servidor de desenvolvimento usa o proxy `/api` para `http://127.0.0.1:8000`.
+Com a API rodando, o fluxo completo pode ser validado com o smoke test E2E:
+
+```bash
+# Na raiz do projeto; instala o navegador do Playwright se necessário
+uv run playwright install chromium
+uv run python scripts/e2e_comparison_smoke.py
+```
+
+O script cria um SQLite temporário, inicia API e Vite em portas livres, percorre
+`/comparar`, aplica filtros, pagina e abre o detalhe do produto.
 
 ---
 
@@ -368,8 +416,11 @@ Todas as variáveis são carregadas do `.env` via `pydantic-settings`. Use [`.en
 ## 🧪 Testes
 
 ```bash
-# Suíte completa (122 testes, sem acesso à rede)
+# Suíte completa (123 testes, sem acesso à rede)
 uv run pytest
+
+# Smoke test E2E da comparação (requer Chromium do Playwright)
+uv run python scripts/e2e_comparison_smoke.py
 
 # Um arquivo específico
 uv run pytest tests/unit/test_normalizer.py
