@@ -275,4 +275,25 @@ describe("ComparisonPage", () => {
       screen.getByRole("button", { name: /Tentar novamente/i }),
     ).toBeInTheDocument();
   });
+
+  it("switches between grid and list views and persists the selection", async () => {
+    window.localStorage.clear();
+    vi.stubGlobal("fetch", buildFetchMock());
+
+    renderPage();
+    expect(await screen.findByText("Café Pilão 500g")).toBeInTheDocument();
+
+    const gridButton = screen.getByRole("button", { name: /Grade/i });
+    const listButton = screen.getByRole("button", { name: /Lista/i });
+    expect(gridButton).toHaveAttribute("aria-pressed", "true");
+
+    fireEvent.click(listButton);
+
+    expect(listButton).toHaveAttribute("aria-pressed", "true");
+    expect(gridButton).toHaveAttribute("aria-pressed", "false");
+    expect(window.localStorage.getItem("ofertas:comparison_view_mode")).toBe("list");
+    expect(
+      screen.getByRole("list", { name: "Preços por supermercado" }),
+    ).toBeInTheDocument();
+  });
 });
