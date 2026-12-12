@@ -58,11 +58,15 @@ Footer > .footer--key {
 }
 
 #actions {
-    height: 3;
+    height: auto;
     background: #1B1B14;
     border-top: solid #494734;
     padding: 0 1;
     align-horizontal: left;
+}
+
+.action-row {
+    height: 3;
 }
 
 #actions Button {

@@ -14,6 +14,7 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   server: {
     port: 5173,
+    allowedHosts: ["ofertas.tailbde255.ts.net"],
     proxy: apiProxy,
   },
   preview: {
