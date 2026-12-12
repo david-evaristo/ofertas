@@ -36,7 +36,7 @@ export function ComparisonPage() {
   const debouncedSearch = useDebouncedValue(searchInput, 300);
 
   useEffect(() => {
-    document.title = "Comparar preços | Ofertas São Carlos";
+    document.title = "Comparar preços | Se Ta Caro Não Compra";
   }, []);
 
   useEffect(() => {

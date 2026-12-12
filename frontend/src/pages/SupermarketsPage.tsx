@@ -14,7 +14,7 @@ export function SupermarketsPage() {
   const [selectedSlug, setSelectedSlug] = useState<string | null>(null);
 
   useEffect(() => {
-    document.title = "Supermercados | Ofertas São Carlos";
+    document.title = "Supermercados | Se Ta Caro Não Compra";
   }, []);
 
   const supermarketsState = useAsyncData(
