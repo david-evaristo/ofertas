@@ -58,10 +58,16 @@ def wait_for_url(
 
 def api_argv(port: int) -> list[str]:
     """Return the command line that starts the FastAPI backend."""
+    bootstrap = (
+        "import ctypes, runpy, sys;"
+        "ctypes.CDLL(None).prctl(15, b'ofertas-api', 0, 0, 0);"
+        "sys.argv = ['uvicorn'] + sys.argv[1:];"
+        "runpy.run_module('uvicorn', run_name='__main__')"
+    )
     return [
         sys.executable,
-        "-m",
-        "uvicorn",
+        "-c",
+        bootstrap,
         "app.api.main:app",
         "--host",
         LOCAL_HOST,
@@ -72,11 +78,27 @@ def api_argv(port: int) -> list[str]:
 
 def frontend_argv(port: int) -> list[str]:
     """Return the command line that starts the Vite development server."""
-    return ["npm", "run", "dev", "--", "--host", LOCAL_HOST, "--port", str(port)]
+    bootstrap = (
+        "process.title = 'ofertas-web';"
+        "await import('node:child_process').then(({spawn}) => {"
+        "const child = spawn(process.execPath, ["
+        "'node_modules/vite/bin/vite.js',"
+        "'--host', '127.0.0.1',"
+        "'--port', String(" + str(port) + ")"
+        "], {stdio: 'inherit'});"
+        "child.on('exit', code => process.exit(code ?? 0));"
+        "});"
+    )
+    return [
+        "node",
+        "--input-type=module",
+        "-e",
+        bootstrap,
+    ]
 
 
 class ManagedProcess:
-    """A subprocess whose merged output is streamed line by line to a callback."""
+    """A detached subprocess logging to a file that is tailed to a callback."""
 
     def __init__(
         self,
@@ -108,25 +130,37 @@ class ManagedProcess:
         if self.running:
             return
         self._stopping = False
+        log_dir = PROJECT_ROOT / "data" / "logs"
+        log_dir.mkdir(parents=True, exist_ok=True)
+        self._log_path = log_dir / f"{self.name}.log"
+        log_file = open(self._log_path, "w", encoding="utf-8")  # noqa: SIM115
         self._process = subprocess.Popen(
             self._argv,
             cwd=self._cwd,
             env=self._env,
-            stdout=subprocess.PIPE,
+            stdout=log_file,
             stderr=subprocess.STDOUT,
             text=True,
-            bufsize=1,
             start_new_session=True,
         )
+        log_file.close()
         threading.Thread(
             target=self._pump, args=(self._process,), name=f"pump-{self.name}", daemon=True
         ).start()
 
     def _pump(self, process: subprocess.Popen[str]) -> None:
         """Forward output lines, then report the exit code when the process ends."""
-        assert process.stdout is not None
-        for raw_line in process.stdout:
-            self._on_line(raw_line.rstrip("\n"))
+        with open(self._log_path, encoding="utf-8", errors="replace") as handle:
+            while True:
+                line = handle.readline()
+                if line:
+                    self._on_line(line.rstrip("\n"))
+                elif process.poll() is not None:
+                    break
+                else:
+                    time.sleep(0.2)
+            for line in handle:
+                self._on_line(line.rstrip("\n"))
         code = process.wait()
         if self._on_exit is not None:
             self._on_exit(code)
