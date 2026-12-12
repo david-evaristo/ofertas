@@ -96,10 +96,8 @@ class OfertasTui(App[None]):
         )
 
     def on_unmount(self) -> None:
-        """Terminate the collection, E2E run, and any managed servers."""
+        """Terminate the collection and E2E run; managed servers keep running."""
         self._runner.stop()
-        for process in self._services.values():
-            process.stop(grace=2.0)
 
     def on_resize(self, event: events.Resize) -> None:
         """Stack the panels vertically on narrow terminals."""
