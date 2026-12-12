@@ -1,0 +1,74 @@
+Screen {
+    background: #14140F;
+    color: #E5E2DA;
+}
+
+Header {
+    background: #1B1B14;
+    color: #E5E2DA;
+}
+
+Footer {
+    background: #1B1B14;
+    color: #A6A38E;
+}
+
+Footer > .footer--key {
+    background: #20201A;
+    color: #F8ED43;
+}
+
+#main {
+    height: 1fr;
+}
+
+#left {
+    width: 38;
+    height: 1fr;
+}
+
+#supermarkets {
+    height: 3fr;
+    background: #1B1B14;
+    border: none;
+    padding: 0 1;
+}
+
+#supermarkets > .option-list--option {
+    padding: 0 1;
+}
+
+#supermarkets > .option-list--option-highlighted {
+    background: #2A2A1F;
+    color: #F8ED43;
+}
+
+#summary {
+    height: 2fr;
+    background: #20201A;
+    border-top: solid #494734;
+    padding: 0 1;
+}
+
+#log {
+    width: 1fr;
+    background: #14140F;
+    border-left: solid #494734;
+    padding: 0 1;
+}
+
+#main.narrow {
+    layout: vertical;
+}
+
+#main.narrow > #left {
+    width: 1fr;
+    height: 40%;
+}
+
+#main.narrow > #log {
+    width: 1fr;
+    height: 1fr;
+    border-left: none;
+    border-top: solid #494734;
+}

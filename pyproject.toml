@@ -10,6 +10,7 @@ dependencies = [
     "protego>=0.7.0",
     "pydantic>=2.14.4",
     "pydantic-settings>=2.16.4",
+    "textual>=8.2.8",
     "uvicorn[standard]>=0.56.0",
 ]
 

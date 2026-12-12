@@ -1,0 +1,325 @@
+"""Textual application that orchestrates collections through the CLI."""
+
+import sqlite3
+from pathlib import Path
+from typing import ClassVar
+
+from rich.markup import escape
+from textual import events, work
+from textual.app import App, ComposeResult
+from textual.binding import Binding
+from textual.containers import Horizontal, Vertical
+from textual.widgets import Footer, Header
+from textual.widgets.option_list import Option
+
+from app.collectors.registry import registered_slugs
+from app.config import Settings, get_settings
+from app.persistence.database import connect, get_connection, init_db
+from app.services.supermarket_overview import (
+    SupermarketOverview,
+    global_overview,
+    list_overviews,
+)
+from app.tui.formatting import format_result, option_label, parse_json_result, parse_log_line
+from app.tui.runner import CollectionResult, CollectRunner, SubprocessCollectRunner
+from app.tui.widgets import CollectionLog, CollectionMenu, SummaryPanel
+
+ALL_SLUG = "__all__"
+MISSING_SLUG = "__missing__"
+
+
+class OfertasTui(App[None]):
+    """Single-screen terminal interface for triggering supermarket collections."""
+
+    CSS_PATH = "styles.tcss"
+    TITLE = "Ofertas — Coleta"
+
+    BINDINGS: ClassVar[list[Binding]] = [
+        Binding("enter", "collect", "Coletar"),
+        Binding("c", "collect", "Coletar", show=False),
+        Binding("a", "collect_all", "Todos"),
+        Binding("r", "refresh", "Atualizar"),
+        Binding("escape", "stop", "Parar", show=False),
+        Binding("i", "init_db", "Init DB", show=False),
+        Binding("q", "quit", "Sair"),
+    ]
+
+    def __init__(
+        self,
+        *,
+        runner: CollectRunner | None = None,
+        settings: Settings | None = None,
+    ) -> None:
+        """Create the interface with an optional runner and settings override."""
+        super().__init__()
+        self._settings = settings or get_settings()
+        self._runner = runner or SubprocessCollectRunner()
+        self._collecting = False
+
+    @property
+    def database_path(self) -> Path:
+        """Return the SQLite path shared with the collection subprocess."""
+        return self._settings.database_path
+
+    def compose(self) -> ComposeResult:
+        """Lay out the header, the two main panels, and the footer."""
+        yield Header(show_clock=True)
+        with Horizontal(id="main"):
+            with Vertical(id="left"):
+                yield CollectionMenu(id="supermarkets")
+                yield SummaryPanel(id="summary")
+            yield CollectionLog(id="log")
+        yield Footer()
+
+    def on_mount(self) -> None:
+        """Focus the list and load the first overview."""
+        self.query_one(CollectionMenu).focus()
+        self._reload_options(ALL_SLUG)
+
+    def on_unmount(self) -> None:
+        """Terminate any collection process still running."""
+        self._runner.stop()
+
+    def on_resize(self, event: events.Resize) -> None:
+        """Stack the panels vertically on narrow terminals."""
+        try:
+            main = self.query_one("#main", Horizontal)
+        except Exception:  # noqa: BLE001 - the layout may not exist yet
+            return
+        if event.size.width < 100:
+            main.add_class("narrow")
+        else:
+            main.remove_class("narrow")
+
+    def on_option_list_option_highlighted(
+        self, event: CollectionMenu.OptionHighlighted
+    ) -> None:
+        """Show the summary of the newly highlighted item without collecting."""
+        self._refresh_summary(event.option.id or ALL_SLUG)
+
+    def on_collection_menu_collect_requested(
+        self, event: CollectionMenu.CollectRequested
+    ) -> None:
+        """Collect the highlighted item when the menu asks for it."""
+        self.action_collect()
+
+    # --- Data loading -----------------------------------------------------
+
+    def _read_overviews(
+        self,
+    ) -> tuple[SupermarketOverview, list[SupermarketOverview]] | None:
+        """Read the global and per-supermarket overviews, or None without a DB."""
+        path = self.database_path
+        if not path.exists():
+            return None
+        try:
+            conn = connect(path)
+            try:
+                return global_overview(conn), list_overviews(conn)
+            finally:
+                conn.close()
+        except sqlite3.Error:
+            return None
+
+    def _reload_options(self, select_id: str | None = None) -> None:
+        """Rebuild the supermarket list and refresh the selected summary."""
+        menu = self.query_one(CollectionMenu)
+        current = select_id or self._current_id()
+        data = self._read_overviews()
+
+        menu.clear_options()
+        if data is None:
+            menu.add_option(Option("Banco não inicializado", id=MISSING_SLUG, disabled=True))
+            menu.highlighted = 0
+            self._refresh_summary(ALL_SLUG)
+            return
+
+        global_ov, overviews = data
+        menu.add_option(Option(option_label(global_ov), id=ALL_SLUG))
+        for overview in overviews:
+            menu.add_option(Option(option_label(overview), id=overview.slug or ALL_SLUG))
+
+        ids = [ALL_SLUG, *(overview.slug for overview in overviews)]
+        menu.highlighted = ids.index(current) if current in ids else 0
+        self._refresh_summary(self._current_id())
+
+    def _current_id(self) -> str:
+        """Return the id of the highlighted option."""
+        menu = self.query_one(CollectionMenu)
+        if menu.highlighted is None:
+            return ALL_SLUG
+        return menu.get_option_at_index(menu.highlighted).id or ALL_SLUG
+
+    def _refresh_summary(self, slug: str) -> None:
+        """Read one overview and render it in the summary panel."""
+        panel = self.query_one(SummaryPanel)
+        if not self.database_path.exists():
+            panel.update(
+                "[bold #FF9E9E]Banco não inicializado[/]\n\n"
+                f"[#A6A38E]{escape(str(self.database_path))}[/]\n"
+                "Pressione i para criar o schema."
+            )
+            return
+
+        try:
+            conn = connect(self.database_path)
+            try:
+                overview = self._overview_for(conn, slug)
+            finally:
+                conn.close()
+        except sqlite3.Error as exc:
+            panel.update(f"[bold #FF9E9E]Banco não inicializado[/]\n{escape(str(exc))}")
+            return
+
+        panel.show_overview(overview, self.database_path)
+
+    def _overview_for(self, conn: sqlite3.Connection, slug: str) -> SupermarketOverview:
+        """Return the overview for one slug, falling back to zeros."""
+        if slug == ALL_SLUG:
+            return global_overview(conn)
+        for overview in list_overviews(conn):
+            if overview.slug == slug:
+                return overview
+        return SupermarketOverview(
+            slug=slug,
+            name=slug,
+            stores=0,
+            categories=0,
+            products=0,
+            active_offers=0,
+            last_run=None,
+        )
+
+    # --- Actions ----------------------------------------------------------
+
+    def action_collect(self) -> None:
+        """Collect the highlighted supermarket, or every one for `Todos`."""
+        if self._collecting:
+            return
+        slug = self._current_id()
+        if slug == ALL_SLUG:
+            self.action_collect_all()
+        elif slug != MISSING_SLUG:
+            self._start_collection([slug])
+
+    def action_collect_all(self) -> None:
+        """Collect every registered supermarket in sequence."""
+        if self._collecting:
+            return
+        self._start_collection(registered_slugs())
+
+    def action_refresh(self) -> None:
+        """Reload the list and summary without collecting."""
+        if self._collecting:
+            return
+        self._reload_options(self._current_id())
+        self._append_log("[#9BE8B4]Lista e resumo atualizados[/]")
+
+    def action_stop(self) -> None:
+        """Terminate the collection process currently running."""
+        if not self._collecting:
+            return
+        self._append_log("[#F2C46B]Interrompendo a coleta…[/]")
+        self._runner.stop()
+
+    def action_init_db(self) -> None:
+        """Create the SQLite schema when the database is missing."""
+        if self._collecting:
+            return
+        try:
+            with get_connection(self.database_path) as conn:
+                init_db(conn)
+        except sqlite3.Error as exc:
+            self._append_log(f"[#FF9E9E]Falha ao inicializar o banco:[/] {escape(str(exc))}")
+            return
+        self._append_log(f"[#9BE8B4]Banco inicializado em[/] {escape(str(self.database_path))}")
+        self._reload_options(self._current_id())
+
+    def action_quit(self) -> None:
+        """Stop any running collection and leave the interface."""
+        if self._collecting:
+            self._runner.stop()
+        self.exit()
+
+    # --- Collection worker ------------------------------------------------
+
+    def _start_collection(self, slugs: list[str]) -> None:
+        """Mark the interface busy and start the collection worker."""
+        if not slugs:
+            self._append_log("[#F2C46B]Nenhum supermercado registrado[/]")
+            return
+        self._collecting = True
+        menu = self.query_one(CollectionMenu)
+        menu.disabled = True
+        self.sub_title = f"coletando {', '.join(slugs)}…"
+        self._append_log(
+            f"[bold #F8ED43]▶ Coleta iniciada:[/] [#E5E2DA]{escape(', '.join(slugs))}[/]"
+        )
+        self._run_collection(slugs)
+
+    @work(thread=True, exclusive=True)
+    def _run_collection(self, slugs: list[str]) -> None:
+        """Run each slug in the worker thread and stream its lines to the UI."""
+        results: list[CollectionResult] = []
+        for slug in slugs:
+            self.call_from_thread(
+                self._append_log,
+                f"[bold #F8ED43]▶ {escape(slug)}[/]",
+            )
+            try:
+                result = self._runner.run(
+                    slug,
+                    lambda line: self.call_from_thread(self._append_log, line),
+                )
+            except Exception as exc:  # noqa: BLE001 - surface any runner failure in the UI
+                result = CollectionResult(
+                    slug=slug,
+                    status="failed",
+                    exit_code=1,
+                    error=str(exc),
+                )
+            results.append(result)
+            self.call_from_thread(self._append_log, self._result_markup(result))
+
+        self.call_from_thread(self._finish_collection, results)
+
+    def _result_markup(self, result: CollectionResult) -> str:
+        """Render the outcome of one collection as a log line."""
+        markup = format_result(
+            {
+                "status": result.status,
+                "items_found": result.items_found,
+                "items_new": result.items_new,
+                "items_updated": result.items_updated,
+                "items_deactivated": result.items_deactivated,
+                "parse_errors": result.parse_errors,
+                "run_id": result.run_id if result.run_id is not None else "—",
+            }
+        )
+        if result.error:
+            markup += f"\n[#FF9E9E]{escape(result.error)}[/]"
+        return markup
+
+    def _finish_collection(self, results: list[CollectionResult]) -> None:
+        """Restore the interface and reload data after all collections finish."""
+        self._collecting = False
+        menu = self.query_one(CollectionMenu)
+        menu.disabled = False
+        menu.focus()
+        self.sub_title = ""
+
+        failures = [result for result in results if result.status != "success"]
+        if failures:
+            self._append_log(
+                f"[#F2C46B]{len(failures)} coleta(s) sem status ok[/]"
+            )
+        self._reload_options(self._current_id())
+
+    def _append_log(self, line: str) -> None:
+        """Format one log line and append it to the log panel."""
+        log = self.query_one(CollectionLog)
+        payload = parse_json_result(line)
+        if payload is not None:
+            log.write_line(format_result(payload))
+        else:
+            log.write_line(parse_log_line(line))
