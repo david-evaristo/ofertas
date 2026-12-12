@@ -1,5 +1,6 @@
 """Textual application that orchestrates collections through the CLI."""
 
+import os
 import sqlite3
 from pathlib import Path
 from typing import ClassVar
@@ -21,6 +22,7 @@ from app.services.supermarket_overview import (
     global_overview,
     list_overviews,
 )
+from app.tui import services
 from app.tui.formatting import format_result, option_label, parse_json_result, parse_log_line
 from app.tui.runner import CollectionResult, CollectRunner, SubprocessCollectRunner
 from app.tui.widgets import CollectionLog, CollectionMenu, SummaryPanel
@@ -42,6 +44,8 @@ class OfertasTui(App[None]):
         Binding("r", "refresh", "Atualizar"),
         Binding("escape", "stop", "Parar", show=False),
         Binding("i", "init_db", "Init DB", show=False),
+        Binding("b", "toggle_api", "API"),
+        Binding("f", "toggle_front", "Front"),
         Binding("q", "quit", "Sair"),
     ]
 
@@ -57,6 +61,7 @@ class OfertasTui(App[None]):
         self._runner = runner or SubprocessCollectRunner()
         self._collecting = False
         self._active_slugs: set[str] = set()
+        self._services: dict[str, services.ManagedProcess] = {}
 
     @property
     def database_path(self) -> Path:
@@ -71,10 +76,14 @@ class OfertasTui(App[None]):
                 yield CollectionMenu(id="supermarkets")
                 yield SummaryPanel(id="summary")
             yield CollectionLog(id="log")
-        with Horizontal(id="actions"):
-            yield Button("Coletar", id="collect", variant="success")
-            yield Button("Coletar todos", id="collect-all", variant="primary")
-            yield Button("Cancelar", id="cancel", variant="error")
+        with Vertical(id="actions"):
+            with Horizontal(classes="action-row"):
+                yield Button("Coletar", id="collect", variant="success")
+                yield Button("Coletar todos", id="collect-all", variant="primary")
+                yield Button("Cancelar", id="cancel", variant="error")
+            with Horizontal(classes="action-row"):
+                yield Button("Iniciar API", id="toggle-api", variant="success")
+                yield Button("Iniciar Front", id="toggle-front", variant="success")
         yield Footer()
 
     def on_mount(self) -> None:
@@ -87,8 +96,10 @@ class OfertasTui(App[None]):
         )
 
     def on_unmount(self) -> None:
-        """Terminate any collection process still running."""
+        """Terminate the collection, E2E run, and any managed servers."""
         self._runner.stop()
+        for process in self._services.values():
+            process.stop(grace=2.0)
 
     def on_resize(self, event: events.Resize) -> None:
         """Stack the panels vertically on narrow terminals."""
@@ -124,12 +135,105 @@ class OfertasTui(App[None]):
             self.action_collect_all()
         elif event.button.id == "cancel":
             self.action_stop()
+        elif event.button.id == "toggle-api":
+            self.action_toggle_api()
+        elif event.button.id == "toggle-front":
+            self.action_toggle_front()
 
     def _set_button_state(self, *, collecting: bool) -> None:
         """Enable collect buttons while idle and cancel only while collecting."""
         self.query_one("#collect", Button).disabled = collecting
         self.query_one("#collect-all", Button).disabled = collecting
         self.query_one("#cancel", Button).disabled = not collecting
+
+    # --- Servers and E2E ----------------------------------------------------
+
+    def _sync_service_buttons(self) -> None:
+        """Reflect the running state of the servers on the buttons."""
+        for key, label in (("api", "API"), ("front", "Front")):
+            process = self._services.get(key)
+            button = self.query_one(f"#toggle-{key}", Button)
+            running = process is not None and process.running
+            button.label = f"Parar {label}" if running else f"Iniciar {label}"
+            button.variant = "error" if running else "success"
+
+    def _service_line(self, tag: str, line: str) -> None:
+        """Append one output line of a managed server, tolerating app shutdown."""
+        try:
+            self.call_from_thread(self._append_markup, f"[#7FB2FF]{tag}[/] {escape(line)}")
+        except Exception:  # noqa: BLE001 - the app may already be closing
+            return
+
+    def _service_exited(self, key: str, code: int) -> None:
+        """Report that a managed server ended and refresh the buttons."""
+        def update() -> None:
+            """Log the exit and refresh buttons on the UI thread."""
+            self._append_markup(f"[#F2C46B]{key} finalizado (código {code})[/]")
+            self._sync_service_buttons()
+
+        try:
+            self.call_from_thread(update)
+        except Exception:  # noqa: BLE001 - the app may already be closing
+            return
+
+    def _toggle_service(self, key: str) -> None:
+        """Start the named server when stopped, or stop it when running."""
+        process = self._services.get(key)
+        if process is not None and process.running:
+            self._append_markup(f"[#F2C46B]Parando {key}…[/]")
+            self._stop_service(process)
+            return
+        if key == "api":
+            port = services.DEFAULT_API_PORT
+            argv, cwd = services.api_argv(port), services.PROJECT_ROOT
+            env = {
+                **os.environ,
+                "API_CORS_ORIGINS": ",".join(
+                    f"http://{host}:{services.DEFAULT_FRONTEND_PORT}"
+                    for host in (services.LOCAL_HOST, "localhost")
+                ),
+            }
+        else:
+            port = services.DEFAULT_FRONTEND_PORT
+            argv, cwd = services.frontend_argv(port), services.FRONTEND_DIR
+            env = {
+                **os.environ,
+                "VITE_API_BASE_URL": "/api",
+            }
+        if services.port_in_use(port):
+            self._append_markup(f"[#FF9E9E]Porta {port} já está em uso[/]")
+            return
+        new_process = services.ManagedProcess(
+            key,
+            argv,
+            cwd=cwd,
+            env=env,
+            on_line=lambda line: self._service_line(key, line),
+            on_exit=lambda code: self._service_exited(key, code),
+        )
+        try:
+            new_process.start()
+        except OSError as exc:
+            self._append_markup(f"[#FF9E9E]Falha ao iniciar {key}:[/] {escape(str(exc))}")
+            return
+        self._services[key] = new_process
+        self._append_markup(
+            f"[bold #F8ED43]▶ {key} iniciado em http://{services.LOCAL_HOST}:{port}[/]"
+        )
+        self._sync_service_buttons()
+
+    @work(thread=True)
+    def _stop_service(self, process: services.ManagedProcess) -> None:
+        """Stop a server off the UI thread so the interface stays responsive."""
+        process.stop()
+
+    def action_toggle_api(self) -> None:
+        """Start or stop the FastAPI backend."""
+        self._toggle_service("api")
+
+    def action_toggle_front(self) -> None:
+        """Start or stop the Vite frontend dev server."""
+        self._toggle_service("front")
 
     # --- Data loading -----------------------------------------------------
 

@@ -386,7 +386,7 @@ Com a API rodando, o fluxo completo pode ser validado com o smoke test E2E:
 ```bash
 # Na raiz do projeto; instala o navegador do Playwright se necessário
 uv run playwright install chromium
-uv run python scripts/e2e_comparison_smoke.py
+uv run python -m app.tui.e2e
 ```
 
 O script cria um SQLite temporário, inicia API e Vite em portas livres, percorre
@@ -479,7 +479,7 @@ Todas as variáveis são carregadas do `.env` via `pydantic-settings`. Use [`.en
 uv run pytest
 
 # Smoke test E2E da comparação (requer Chromium do Playwright)
-uv run python scripts/e2e_comparison_smoke.py
+uv run python -m app.tui.e2e
 
 # Um arquivo específico
 uv run pytest tests/unit/test_normalizer.py
