@@ -30,6 +30,7 @@ STATUS_LABELS = {
     "success": "ok",
     "partial": "parcial",
     "failed": "erro",
+    "interrupted": "interrompida",
 }
 
 STATUS_COLORS = {
@@ -37,7 +38,15 @@ STATUS_COLORS = {
     "success": "#9BE8B4",
     "partial": "#F2C46B",
     "failed": "#FF9E9E",
+    "interrupted": "#F2C46B",
 }
+
+
+def _display_status(status: str, *, active: bool) -> str:
+    """Show a stale `running` run as interrupted when nothing is active."""
+    if status == "running" and not active:
+        return "interrupted"
+    return status
 
 
 def parse_log_line(line: str) -> str:
@@ -125,7 +134,7 @@ def status_markup(status: str) -> str:
     return f"[{color}]{STATUS_LABELS.get(status, status)}[/]"
 
 
-def option_label(overview: SupermarketOverview) -> Text:
+def option_label(overview: SupermarketOverview, *, active: bool = False) -> Text:
     """Build the styled prompt shown in the supermarket list."""
     name = overview.name
     if len(name) > 16:
@@ -137,18 +146,24 @@ def option_label(overview: SupermarketOverview) -> Text:
         return label
 
     run = overview.last_run
+    status = _display_status(run.status, active=active)
     label.append(
-        STATUS_LABELS.get(run.status, run.status),
-        style=STATUS_COLORS.get(run.status, "#E5E2DA"),
+        STATUS_LABELS.get(status, status),
+        style=STATUS_COLORS.get(status, "#E5E2DA"),
     )
-    if run.status == "failed":
+    if status in {"failed", "interrupted"}:
         label.append(" · —", style="#A6A38E")
     else:
         label.append(f" · {run.items_found}", style="#A6A38E")
     return label
 
 
-def summary_markup(overview: SupermarketOverview, database_path: Path) -> str:
+def summary_markup(
+    overview: SupermarketOverview,
+    database_path: Path,
+    *,
+    active: bool = False,
+) -> str:
     """Render the summary panel for one overview."""
     lines = [
         f"[bold #E5E2DA]{escape(overview.name)}[/]",
@@ -164,15 +179,22 @@ def summary_markup(overview: SupermarketOverview, database_path: Path) -> str:
         lines.append("[#A6A38E]Última coleta:[/] —")
     else:
         run = overview.last_run
+        status = _display_status(run.status, active=active)
         relative = format_relative_time(run.started_at)
         lines.append(
-            f"[#A6A38E]Última coleta:[/] {status_markup(run.status)} · {escape(relative)}"
+            f"[#A6A38E]Última coleta:[/] {status_markup(status)} · {escape(relative)}"
         )
         update_line = (
             f"found {run.items_found} · new {run.items_new} · upd {run.items_updated}"
         )
         lines.append(f"[#A6A38E]{escape(update_line)}[/]")
         lines.append(f"[#A6A38E]Erro:[/] {escape(run.error) if run.error else '—'}")
+        if status == "running":
+            lines.append("[#7BFCFF]Coleta em andamento neste terminal.[/]")
+        elif status == "interrupted":
+            lines.append(
+                "[#F2C46B]Execução anterior interrompida (sem coleta ativa).[/]"
+            )
 
     lines.append(f"[#A6A38E]Banco:[/] {escape(str(database_path))}")
     return "\n".join(lines)

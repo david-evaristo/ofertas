@@ -1,12 +1,16 @@
 """Unit tests for terminal-interface formatting helpers."""
 
 from datetime import UTC, datetime
+from pathlib import Path
 
+from app.persistence.repositories import ScrapeRunRecord
+from app.services.supermarket_overview import SupermarketOverview
 from app.tui.formatting import (
     format_relative_time,
     format_result,
     parse_json_result,
     parse_log_line,
+    summary_markup,
 )
 
 
@@ -86,3 +90,41 @@ def test_format_relative_time_handles_missing_and_future_values() -> None:
     assert format_relative_time(None, now=now) == "—"
     assert format_relative_time("not-a-date", now=now) == "—"
     assert format_relative_time("2026-12-12T15:00:00Z", now=now) == "agora"
+
+
+def _running_overview() -> SupermarketOverview:
+    """Build an overview whose latest run is still marked as running."""
+    return SupermarketOverview(
+        slug="jauserve",
+        name="Jau Serve",
+        stores=1,
+        categories=1,
+        products=10,
+        active_offers=10,
+        last_run=ScrapeRunRecord(
+            id=1,
+            supermarket_slug="jauserve",
+            store_id=None,
+            started_at="2026-12-12T10:00:00Z",
+            finished_at=None,
+            status="running",
+            items_found=0,
+            items_new=0,
+            items_updated=0,
+            error=None,
+        ),
+    )
+
+
+def test_summary_marks_stale_running_run_as_interrupted() -> None:
+    """Distinguish a genuinely active run from a stale `running` row."""
+    overview = _running_overview()
+    path = Path("data/offers.db")
+
+    stale = summary_markup(overview, path)
+    active = summary_markup(overview, path, active=True)
+
+    assert "interrompida" in stale
+    assert "rodando" not in stale
+    assert "rodando" in active
+    assert "interrompida" not in active

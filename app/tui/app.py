@@ -9,6 +9,7 @@ from textual import events, work
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
+from textual.css.query import NoMatches
 from textual.widgets import Button, Footer, Header
 from textual.widgets.option_list import Option
 
@@ -55,6 +56,7 @@ class OfertasTui(App[None]):
         self._settings = settings or get_settings()
         self._runner = runner or SubprocessCollectRunner()
         self._collecting = False
+        self._active_slugs: set[str] = set()
 
     @property
     def database_path(self) -> Path:
@@ -80,6 +82,9 @@ class OfertasTui(App[None]):
         self.query_one(CollectionMenu).focus()
         self._reload_options(ALL_SLUG)
         self._set_button_state(collecting=False)
+        self._append_markup(
+            "[#A6A38E]Pronto. Selecione um supermercado e clique em Coletar.[/]"
+        )
 
     def on_unmount(self) -> None:
         """Terminate any collection process still running."""
@@ -100,7 +105,10 @@ class OfertasTui(App[None]):
         self, event: CollectionMenu.OptionHighlighted
     ) -> None:
         """Show the summary of the newly highlighted item without collecting."""
-        self._refresh_summary(event.option.id or ALL_SLUG)
+        try:
+            self._refresh_summary(event.option.id or ALL_SLUG)
+        except NoMatches:
+            return
 
     def on_collection_menu_collect_requested(
         self, event: CollectionMenu.CollectRequested
@@ -155,9 +163,22 @@ class OfertasTui(App[None]):
             return
 
         global_ov, overviews = data
-        menu.add_option(Option(option_label(global_ov), id=ALL_SLUG))
+        menu.add_option(
+            Option(
+                option_label(global_ov, active=bool(self._active_slugs)),
+                id=ALL_SLUG,
+            )
+        )
         for overview in overviews:
-            menu.add_option(Option(option_label(overview), id=overview.slug or ALL_SLUG))
+            menu.add_option(
+                Option(
+                    option_label(
+                        overview,
+                        active=overview.slug in self._active_slugs,
+                    ),
+                    id=overview.slug or ALL_SLUG,
+                )
+            )
 
         ids = [ALL_SLUG, *(overview.slug for overview in overviews)]
         menu.highlighted = ids.index(current) if current in ids else 0
@@ -172,7 +193,10 @@ class OfertasTui(App[None]):
 
     def _refresh_summary(self, slug: str) -> None:
         """Read one overview and render it in the summary panel."""
-        panel = self.query_one(SummaryPanel)
+        try:
+            panel = self.query_one(SummaryPanel)
+        except NoMatches:
+            return
         if not self.database_path.exists():
             panel.update(
                 "[bold #FF9E9E]Banco não inicializado[/]\n\n"
@@ -191,7 +215,15 @@ class OfertasTui(App[None]):
             panel.update(f"[bold #FF9E9E]Banco não inicializado[/]\n{escape(str(exc))}")
             return
 
-        panel.show_overview(overview, self.database_path)
+        panel.show_overview(
+            overview,
+            self.database_path,
+            active=(
+                bool(self._active_slugs)
+                if slug == ALL_SLUG
+                else slug in self._active_slugs
+            ),
+        )
 
     def _overview_for(self, conn: sqlite3.Connection, slug: str) -> SupermarketOverview:
         """Return the overview for one slug, falling back to zeros."""
@@ -233,13 +265,13 @@ class OfertasTui(App[None]):
         if self._collecting:
             return
         self._reload_options(self._current_id())
-        self._append_log("[#9BE8B4]Lista e resumo atualizados[/]")
+        self._append_markup("[#9BE8B4]Lista e resumo atualizados[/]")
 
     def action_stop(self) -> None:
         """Terminate the collection process currently running."""
         if not self._collecting:
             return
-        self._append_log("[#F2C46B]Interrompendo a coleta…[/]")
+        self._append_markup("[#F2C46B]Interrompendo a coleta…[/]")
         self._runner.stop()
 
     def action_init_db(self) -> None:
@@ -250,9 +282,9 @@ class OfertasTui(App[None]):
             with get_connection(self.database_path) as conn:
                 init_db(conn)
         except sqlite3.Error as exc:
-            self._append_log(f"[#FF9E9E]Falha ao inicializar o banco:[/] {escape(str(exc))}")
+            self._append_markup(f"[#FF9E9E]Falha ao inicializar o banco:[/] {escape(str(exc))}")
             return
-        self._append_log(f"[#9BE8B4]Banco inicializado em[/] {escape(str(self.database_path))}")
+        self._append_markup(f"[#9BE8B4]Banco inicializado em[/] {escape(str(self.database_path))}")
         self._reload_options(self._current_id())
 
     def action_quit(self) -> None:
@@ -266,14 +298,15 @@ class OfertasTui(App[None]):
     def _start_collection(self, slugs: list[str]) -> None:
         """Mark the interface busy and start the collection worker."""
         if not slugs:
-            self._append_log("[#F2C46B]Nenhum supermercado registrado[/]")
+            self._append_markup("[#F2C46B]Nenhum supermercado registrado[/]")
             return
         self._collecting = True
+        self._active_slugs = set(slugs)
         menu = self.query_one(CollectionMenu)
         menu.disabled = True
         self._set_button_state(collecting=True)
         self.sub_title = f"coletando {', '.join(slugs)}…"
-        self._append_log(
+        self._append_markup(
             f"[bold #F8ED43]▶ Coleta iniciada:[/] [#E5E2DA]{escape(', '.join(slugs))}[/]"
         )
         self._run_collection(slugs)
@@ -284,13 +317,13 @@ class OfertasTui(App[None]):
         results: list[CollectionResult] = []
         for slug in slugs:
             self.call_from_thread(
-                self._append_log,
+                self._append_markup,
                 f"[bold #F8ED43]▶ {escape(slug)}[/]",
             )
             try:
                 result = self._runner.run(
                     slug,
-                    lambda line: self.call_from_thread(self._append_log, line),
+                    lambda line: self.call_from_thread(self._append_line, line),
                 )
             except Exception as exc:  # noqa: BLE001 - surface any runner failure in the UI
                 result = CollectionResult(
@@ -300,7 +333,7 @@ class OfertasTui(App[None]):
                     error=str(exc),
                 )
             results.append(result)
-            self.call_from_thread(self._append_log, self._result_markup(result))
+            self.call_from_thread(self._append_markup, self._result_markup(result))
 
         self.call_from_thread(self._finish_collection, results)
 
@@ -324,6 +357,7 @@ class OfertasTui(App[None]):
     def _finish_collection(self, results: list[CollectionResult]) -> None:
         """Restore the interface and reload data after all collections finish."""
         self._collecting = False
+        self._active_slugs.clear()
         menu = self.query_one(CollectionMenu)
         menu.disabled = False
         menu.focus()
@@ -332,16 +366,23 @@ class OfertasTui(App[None]):
 
         failures = [result for result in results if result.status != "success"]
         if failures:
-            self._append_log(
+            self._append_markup(
                 f"[#F2C46B]{len(failures)} coleta(s) sem status ok[/]"
             )
         self._reload_options(self._current_id())
 
-    def _append_log(self, line: str) -> None:
-        """Format one log line and append it to the log panel."""
-        log = self.query_one(CollectionLog)
+    def _append_line(self, line: str) -> None:
+        """Format one raw CLI line and append it to the log panel."""
         payload = parse_json_result(line)
         if payload is not None:
-            log.write_line(format_result(payload))
+            self._append_markup(format_result(payload))
         else:
-            log.write_line(parse_log_line(line))
+            self._append_markup(parse_log_line(line))
+
+    def _append_markup(self, markup: str) -> None:
+        """Append an already-formatted markup line to the log panel."""
+        try:
+            log = self.query_one(CollectionLog)
+        except NoMatches:
+            return
+        log.write_line(markup)
