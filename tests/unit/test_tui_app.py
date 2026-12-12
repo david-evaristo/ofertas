@@ -13,7 +13,7 @@ from app.config import Settings
 from app.persistence.database import connect, init_db
 from app.tui.app import ALL_SLUG, OfertasTui
 from app.tui.runner import CollectionResult
-from app.tui.widgets import CollectionMenu, SummaryPanel
+from app.tui.widgets import CollectionLog, CollectionMenu, SummaryPanel
 
 
 def _seed_database(path: Path) -> None:
@@ -184,6 +184,29 @@ async def test_enter_collects_only_the_highlighted_supermarket(
         await _settle(pilot, lambda: not app._collecting and bool(runner.calls))
 
         assert runner.calls == ["jauserve"]
+
+
+async def test_log_panel_renders_streamed_lines(settings: Settings) -> None:
+    """Render streamed CLI lines as text without leaking markup tags."""
+    runner = FakeRunner()
+    app = OfertasTui(runner=runner, settings=settings)
+
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        await pilot.press("down")
+
+        await pilot.click("#collect")
+        await _settle(pilot, lambda: not app._collecting and bool(runner.calls))
+        await pilot.pause()
+
+        log = app.query_one(CollectionLog)
+        text = "\n".join(str(line) for line in log.lines)
+
+        assert "Pronto." in text
+        assert "Persisted 1/1" in text
+        assert "▶ jauserve" in text
+        assert "[bold" not in text
+        assert "[#7BFCFF]" not in text
 
 
 async def test_collect_all_runs_every_slug_in_order(settings: Settings) -> None:

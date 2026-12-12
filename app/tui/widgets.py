@@ -46,9 +46,15 @@ class CollectionMenu(OptionList):
 class SummaryPanel(Static):
     """Render the catalog totals and latest run for the selected scope."""
 
-    def show_overview(self, overview: SupermarketOverview, database_path: Path) -> None:
+    def show_overview(
+        self,
+        overview: SupermarketOverview,
+        database_path: Path,
+        *,
+        active: bool = False,
+    ) -> None:
         """Replace the rendered content with a new overview."""
-        self.update(summary_markup(overview, database_path))
+        self.update(summary_markup(overview, database_path, active=active))
 
 
 class CollectionLog(RichLog):
@@ -56,7 +62,13 @@ class CollectionLog(RichLog):
 
     def __init__(self, **kwargs: object) -> None:
         """Create the log with markup and automatic scrolling enabled."""
-        super().__init__(markup=True, auto_scroll=True, wrap=True, **kwargs)  # type: ignore[arg-type]
+        super().__init__(  # type: ignore[arg-type]
+            markup=True,
+            auto_scroll=True,
+            wrap=True,
+            min_width=1,
+            **kwargs,
+        )
 
     def write_line(self, markup: str) -> None:
         """Append one already-formatted line to the log."""
