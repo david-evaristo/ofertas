@@ -7,7 +7,7 @@
 [![SQLite](https://img.shields.io/badge/SQLite-WAL-003B57.svg?logo=sqlite&logoColor=white)](https://www.sqlite.org/)
 [![Playwright](https://img.shields.io/badge/Playwright-1.66+-2EAD33.svg?logo=playwright&logoColor=white)](https://playwright.dev/)
 [![Ruff](https://img.shields.io/badge/code%20style-ruff-000000.svg)](https://github.com/astral-sh/ruff)
-[![Tests](https://img.shields.io/badge/tests-142%20passed-brightgreen.svg)](#-testes)
+[![Tests](https://img.shields.io/badge/tests-165%20passed-brightgreen.svg)](#-testes)
 
 **Backend em Python para coleta, normalização, armazenamento e consulta de promoções de supermercados de São Carlos/SP, com coletores para Savegnago, Jaú Serve e Super Tonin.**
 
@@ -124,7 +124,15 @@ ofertas/
 │   │   ├── schema.sql             # DDL completo
 │   │   └── repositories.py        # Upserts, histórico e consultas
 │   ├── services/
-│   │   └── ingestion.py           # Orquestração + auditoria
+│   │   ├── catalog_stats.py      # Totais do catálogo compartilhados
+│   │   ├── supermarket_overview.py # Resumo por supermercado
+│   │   └── ingestion.py          # Orquestração + auditoria
+│   ├── tui/
+│   │   ├── app.py                # App Textual e orquestração da coleta
+│   │   ├── runner.py             # Subprocesso `collect --json`
+│   │   ├── formatting.py         # Log, tempo relativo e resumo
+│   │   ├── widgets.py            # Lista, resumo e log
+│   │   └── styles.tcss           # Tema "Terminal Console"
 │   └── api/
 │       ├── main.py                # App FastAPI e /health
 │       ├── deps.py                # Conexão, repositórios e paginação
@@ -228,6 +236,7 @@ O script abre o navegador, pede para informar o CEP no site e salva o novo `stat
 | `uv run python -m app.cli collect savegnago` | Executa o coletor, normaliza e persiste; audita em `scrape_runs`. |
 | `uv run python -m app.cli collect jauserve` | Coleta as duas lojas de São Carlos, uma `scrape_run` por loja. |
 | `uv run python -m app.cli collect supertonin` | Coleta a loja de São Carlos do Super Tonin via API VipCommerce, um `scrape_run` por CD. |
+| `uv run python -m app.cli collect <slug> --json` | Igual ao `collect`, mas imprime uma única linha JSON no `stdout` e envia os logs para o `stderr`. |
 | `uv run python -m app.cli status` | Exibe totais do catálogo e as últimas execuções. |
 
 Os logs saem no `stdout` com timestamp. Ajuste no `.env`:
@@ -245,6 +254,35 @@ INFO | app.collectors.savegnago.collector | Finished Savegnago navigation: 41 un
 INFO | app.services.ingestion | Persisted 41/41 raw offers (0 new, 41 updated, 0 invalid)
 INFO | app.services.ingestion | Ingestion finished for savegnago: status=success found=41 new=0 updated=41 ...
 ```
+
+---
+
+## 🖥️ TUI de coleta
+
+Além da CLI, a coleta pode ser disparada por uma interface de terminal:
+
+```bash
+uv run python -m app.tui
+```
+
+A TUI lê o SQLite e executa `python -m app.cli collect <slug> --json` como
+subprocesso, então a regra de que a coleta roda apenas pela CLI continua valendo.
+A tela mostra a lista de supermercados, o resumo dinâmico do item em destaque e
+o log ao vivo da execução.
+
+![TUI de coleta](docs/images/tui-collection.svg)
+
+| Tecla | Ação |
+|---|---|
+| `↑` / `↓` ou clique | Atualiza o resumo do item em destaque (não coleta). |
+| `Enter` / `c` | Coleta o supermercado em destaque. |
+| `a` | Coleta todos os supermercados registrados, em sequência. |
+| `r` | Recarrega a lista e o resumo (bloqueado durante a coleta). |
+| `Esc` | Interrompe a coleta em execução. |
+| `i` | Inicializa o banco quando `data/offers.db` ainda não existe. |
+| `q` | Sai da interface. |
+
+Em terminais com menos de 100 colunas os painéis são empilhados verticalmente.
 
 ---
 
@@ -435,7 +473,7 @@ Todas as variáveis são carregadas do `.env` via `pydantic-settings`. Use [`.en
 ## 🧪 Testes
 
 ```bash
-# Suíte completa (142 testes, sem acesso à rede)
+# Suíte completa (165 testes, sem acesso à rede)
 uv run pytest
 
 # Smoke test E2E da comparação (requer Chromium do Playwright)
@@ -459,6 +497,7 @@ uv run ruff check .
 | Repositórios | [`tests/integration/test_repositories.py`](tests/integration/test_repositories.py) |
 | Ingestão e CLI | [`tests/integration/test_ingestion.py`](tests/integration/test_ingestion.py) |
 | API REST | [`tests/integration/test_api.py`](tests/integration/test_api.py) |
+| TUI | [`tests/unit/test_tui_app.py`](tests/unit/test_tui_app.py), [`tests/unit/test_tui_formatting.py`](tests/unit/test_tui_formatting.py) |
 
 Os testes usam SQLite `:memory:`, `pytest-asyncio` em modo automático e nunca acessam a rede.
 

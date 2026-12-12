@@ -21,7 +21,7 @@ from app.persistence.repositories import (
     StoreRepository,
     SupermarketRepository,
 )
-from app.services.ingestion import run_collection
+from app.services.ingestion import IngestionReport, run_collection
 
 FIXTURE_PATH = Path(__file__).resolve().parents[1] / "fixtures" / "savegnago_products.json"
 SOURCE_URL = "https://www.savegnago.com.br/promocoes"
@@ -404,6 +404,84 @@ def test_cli_init_db_and_status(
     assert f"Database: {settings.database_path}" in output
     assert "0 supermarkets, 0 stores, 0 categories, 0 products, 0 active offers" in output
     assert "Scrape runs: none" in output
+
+
+def test_cli_collect_json_prints_single_line(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: Settings,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Emit one JSON summary on stdout and keep logs on stderr."""
+    async def fake_run_collection(
+        conn: sqlite3.Connection,
+        slug: str,
+        *,
+        settings: Settings,
+    ) -> IngestionReport:
+        return IngestionReport(
+            supermarket_slug=slug,
+            store_region_key="13563-150",
+            run_id=42,
+            status="success",
+            items_found=312,
+            items_new=5,
+            items_updated=307,
+            items_deactivated=1,
+            parse_errors=3,
+        )
+
+    monkeypatch.setattr(cli, "get_settings", lambda: settings)
+    monkeypatch.setattr(cli, "run_collection", fake_run_collection)
+
+    assert cli.main(["collect", "savegnago", "--json"]) == 0
+
+    captured = capsys.readouterr()
+    lines = captured.out.strip().splitlines()
+    assert len(lines) == 1
+    assert json.loads(lines[0]) == {
+        "slug": "savegnago",
+        "status": "success",
+        "items_found": 312,
+        "items_new": 5,
+        "items_updated": 307,
+        "items_deactivated": 1,
+        "parse_errors": 3,
+        "run_id": 42,
+    }
+    assert "Collection command started" not in captured.out
+    assert "Collection command started" in captured.err
+
+
+def test_cli_collect_json_keeps_failure_exit_code(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: Settings,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Return exit code 1 for a partial run even in JSON mode."""
+    async def fake_run_collection(
+        conn: sqlite3.Connection,
+        slug: str,
+        *,
+        settings: Settings,
+    ) -> IngestionReport:
+        return IngestionReport(
+            supermarket_slug=slug,
+            store_region_key=None,
+            run_id=7,
+            status="partial",
+            items_found=10,
+            items_new=0,
+            items_updated=9,
+            items_deactivated=0,
+            parse_errors=1,
+        )
+
+    monkeypatch.setattr(cli, "get_settings", lambda: settings)
+    monkeypatch.setattr(cli, "run_collection", fake_run_collection)
+
+    assert cli.main(["collect", "savegnago", "--json"]) == 1
+    payload = json.loads(capsys.readouterr().out.strip())
+    assert payload["status"] == "partial"
 
 
 def test_cli_status_requires_initialized_database(
