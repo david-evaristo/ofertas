@@ -42,7 +42,7 @@ export function ComparisonPage() {
   const debouncedSearch = useDebouncedValue(searchInput, 300);
   const [viewMode, setViewMode] = useViewMode(
     "ofertas:comparison_view_mode",
-    "grid",
+    "list",
   );
 
   useEffect(() => {
