@@ -39,11 +39,11 @@ SQLite -> FastAPI -> SPA`.
 
 ### 2.1 Limitação encontrada no Stitch
 
-O projeto original `Ofertas São Carlos Frontend` (`projects/5941656059533790665`)
+O projeto original `Se Ta Caro Não Compra Frontend` (`projects/5941656059533790665`)
 recusa a geração de novas telas com `Precondition check failed` (limitação do
 projeto `DESIGN_V2`). Para não bloquear o desenho, foi criado um projeto dedicado:
 
-- **Projeto:** `Ofertas São Carlos — Comparação de Preços`
+- **Projeto:** `Se Ta Caro Não Compra — Comparação de Preços`
 - **ID:** `projects/15130995556141854513`
 - **Link:** https://stitch.withgoogle.com/projects/15130995556141854513
 

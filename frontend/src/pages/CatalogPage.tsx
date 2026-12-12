@@ -27,7 +27,7 @@ export function CatalogPage() {
   const debouncedSearch = useDebouncedValue(searchInput, 300);
 
   useEffect(() => {
-    document.title = "Ofertas São Carlos | Catálogo de Ofertas";
+    document.title = "Se Ta Caro Não Compra | Catálogo de Ofertas";
   }, []);
 
   useEffect(() => {
@@ -103,7 +103,7 @@ export function CatalogPage() {
     <div className="space-y-6">
       <div className="border-b border-outline-variant pb-4">
         <h1 className="font-display text-3xl leading-tight text-on-surface sm:text-[40px] sm:leading-[46px]">
-          Ofertas em São Carlos
+          Se Ta Caro Não Compra
         </h1>
         <p className="mt-1 text-sm text-on-surface-variant sm:text-base">
           Compare promoções ativas coletadas dos supermercados locais.

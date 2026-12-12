@@ -47,7 +47,7 @@ export function AppShell({ children }: AppShellProps) {
                 <span className="material-symbols-outlined text-[20px]">shopping_basket</span>
               </span>
               <span className="font-display text-lg leading-none tracking-tight sm:text-xl">
-                Ofertas São Carlos
+                Se Ta Caro Não Compra
               </span>
             </Link>
           </div>
@@ -82,7 +82,7 @@ export function AppShell({ children }: AppShellProps) {
       <footer className="border-t border-outline-variant bg-surface-container-low">
         <div className="mx-auto flex max-w-[1280px] flex-col gap-2 px-4 py-5 text-xs text-on-surface-variant sm:flex-row sm:items-center sm:justify-between sm:px-6">
           <p className="font-medium">
-            Ofertas São Carlos · Catálogo somente leitura de promoções locais
+            Se Ta Caro Não Compra · Catálogo somente leitura de promoções locais
           </p>
           <p>Preços e validade sujeitos à confirmação no site original de cada rede.</p>
         </div>

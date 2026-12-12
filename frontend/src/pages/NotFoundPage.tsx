@@ -6,7 +6,7 @@ import { Link } from "react-router-dom";
  */
 export function NotFoundPage() {
   useEffect(() => {
-    document.title = "Página não encontrada | Ofertas São Carlos";
+    document.title = "Página não encontrada | Se Ta Caro Não Compra";
   }, []);
 
   return (

@@ -1,7 +1,7 @@
-# Plano de implementação — Frontend Ofertas São Carlos
+# Plano de implementação — Frontend Se Ta Caro Não Compra
 
-Plano de implementação do catálogo web **Ofertas São Carlos** baseado no projeto Stitch
-`5941656059533790665` (*Ofertas São Carlos Frontend*), integrado à API FastAPI somente leitura
+Plano de implementação do catálogo web **Se Ta Caro Não Compra** baseado no projeto Stitch
+`5941656059533790665` (*Se Ta Caro Não Compra Frontend*), integrado à API FastAPI somente leitura
 existente.
 
 ---
@@ -172,7 +172,7 @@ frontend/
 ## 6. Detalhamento funcional por tela
 
 ### 6.1 `AppShell` (comum a todas as rotas)
-- Header com marca **Ofertas São Carlos**, links de navegação (`Ofertas`, `Categorias`, `Supermercados`) destacando a rota ativa com `primary` (`#666000`), e indicador de saúde da API (`API Online` em `success` ou `API Offline` em `error`, alimentado por `GET /health`).
+- Header com marca **Se Ta Caro Não Compra**, links de navegação (`Ofertas`, `Categorias`, `Supermercados`) destacando a rota ativa com `primary` (`#666000`), e indicador de saúde da API (`API Online` em `success` ou `API Offline` em `error`, alimentado por `GET /health`).
 - Em mobile (`< 1024px`), navegação compacta horizontal sem overflow.
 
 ### 6.2 Catálogo de Ofertas (`/`)

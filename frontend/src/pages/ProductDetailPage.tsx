@@ -46,11 +46,11 @@ export function ProductDetailPage() {
 
   useEffect(() => {
     if (product) {
-      document.title = `${product.name} | Ofertas São Carlos`;
+      document.title = `${product.name} | Se Ta Caro Não Compra`;
     } else if (error?.status === 404) {
-      document.title = "Produto não encontrado | Ofertas São Carlos";
+      document.title = "Produto não encontrado | Se Ta Caro Não Compra";
     } else {
-      document.title = "Detalhe do Produto | Ofertas São Carlos";
+      document.title = "Detalhe do Produto | Se Ta Caro Não Compra";
     }
   }, [product, error]);
 

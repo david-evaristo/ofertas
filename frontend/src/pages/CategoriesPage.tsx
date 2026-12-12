@@ -17,7 +17,7 @@ export function CategoriesPage() {
   const [offset, setOffset] = useState(0);
 
   useEffect(() => {
-    document.title = "Categorias | Ofertas São Carlos";
+    document.title = "Categorias | Se Ta Caro Não Compra";
   }, []);
 
   const { data, loading, error, retry } = useAsyncData(
