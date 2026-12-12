@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 from textual.pilot import Pilot
+from textual.widgets import Button
 
 from app.config import Settings
 from app.persistence.database import connect, init_db
@@ -228,6 +229,9 @@ async def test_actions_are_disabled_while_collecting(settings: Settings) -> None
 
         assert app._collecting is True
         assert app.query_one(CollectionMenu).disabled is True
+        assert app.query_one("#collect", Button).disabled is True
+        assert app.query_one("#collect-all", Button).disabled is True
+        assert app.query_one("#cancel", Button).disabled is False
 
         await pilot.press("a")
         await pilot.press("r")
@@ -239,6 +243,48 @@ async def test_actions_are_disabled_while_collecting(settings: Settings) -> None
 
         assert runner.stopped is True
         assert app.query_one(CollectionMenu).disabled is False
+        assert app.query_one("#collect", Button).disabled is False
+        assert app.query_one("#cancel", Button).disabled is True
+
+
+async def test_button_collects_the_highlighted_supermarket(
+    settings: Settings,
+) -> None:
+    """Collect the highlighted supermarket when the Collect button is pressed."""
+    runner = FakeRunner()
+    app = OfertasTui(runner=runner, settings=settings)
+
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        await pilot.press("down")
+        await pilot.press("down")
+
+        await pilot.click("#collect")
+        await _settle(pilot, lambda: not app._collecting and bool(runner.calls))
+
+        assert runner.calls == ["savegnago"]
+
+
+async def test_cancel_button_stops_the_running_collection(
+    settings: Settings,
+) -> None:
+    """Stop the running collection when the Cancel button is pressed."""
+    runner = BlockingRunner()
+    app = OfertasTui(runner=runner, settings=settings)
+
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        await pilot.press("down")
+        await pilot.click("#collect")
+        await _settle(pilot, runner.started.is_set)
+
+        assert app.query_one("#cancel", Button).disabled is False
+
+        await pilot.click("#cancel")
+        await _settle(pilot, lambda: not app._collecting)
+
+        assert runner.stopped is True
+        assert runner.calls == ["jauserve"]
 
 
 async def test_narrow_terminal_stacks_the_panels(settings: Settings) -> None:
