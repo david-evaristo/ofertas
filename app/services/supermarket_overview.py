@@ -1,0 +1,162 @@
+"""Read-only per-supermarket summaries for the terminal interface."""
+
+import sqlite3
+from dataclasses import dataclass
+
+from app.collectors.registry import registered_slugs
+from app.persistence.repositories import ScrapeRunRecord
+from app.services.catalog_stats import catalog_counts
+
+
+@dataclass(frozen=True)
+class SupermarketOverview:
+    """Catalog totals and the latest scrape run for one supermarket scope."""
+
+    slug: str | None
+    name: str
+    stores: int
+    categories: int
+    products: int
+    active_offers: int
+    last_run: ScrapeRunRecord | None
+
+
+def _display_name(slug: str) -> str:
+    """Build a human-readable supermarket name from its slug."""
+    mapped = {"jauserve": "Jau Serve", "supertonin": "Super Tonin"}.get(slug)
+    if mapped is not None:
+        return mapped
+    return slug.replace("-", " ").replace("_", " ").title()
+
+
+def _run_from_row(row: sqlite3.Row) -> ScrapeRunRecord:
+    """Convert a joined scrape run row into a `ScrapeRunRecord`."""
+    return ScrapeRunRecord(
+        id=row["id"],
+        supermarket_slug=row["supermarket_slug"],
+        store_id=row["store_id"],
+        started_at=row["started_at"],
+        finished_at=row["finished_at"],
+        status=row["status"],
+        items_found=row["items_found"],
+        items_new=row["items_new"],
+        items_updated=row["items_updated"],
+        error=row["error"],
+    )
+
+
+def _latest_run(conn: sqlite3.Connection, supermarket_id: int) -> ScrapeRunRecord | None:
+    """Return the most recent scrape run for a supermarket, if any."""
+    row = conn.execute(
+        """
+        SELECT
+            r.id,
+            s.slug AS supermarket_slug,
+            r.store_id,
+            r.started_at,
+            r.finished_at,
+            r.status,
+            r.items_found,
+            r.items_new,
+            r.items_updated,
+            r.error
+        FROM scrape_runs r
+        JOIN supermarkets s ON s.id = r.supermarket_id
+        WHERE r.supermarket_id = ?
+        ORDER BY r.started_at DESC, r.id DESC
+        LIMIT 1
+        """,
+        (supermarket_id,),
+    ).fetchone()
+    return None if row is None else _run_from_row(row)
+
+
+def _overview_for_slug(conn: sqlite3.Connection, slug: str) -> SupermarketOverview:
+    """Build the overview for one registered slug, tolerating an empty catalog."""
+    supermarket = conn.execute(
+        "SELECT id, name FROM supermarkets WHERE slug = ?", (slug,)
+    ).fetchone()
+    if supermarket is None:
+        return SupermarketOverview(
+            slug=slug,
+            name=_display_name(slug),
+            stores=0,
+            categories=0,
+            products=0,
+            active_offers=0,
+            last_run=None,
+        )
+
+    supermarket_id = int(supermarket["id"])
+    stores = conn.execute(
+        "SELECT COUNT(*) AS total FROM stores WHERE supermarket_id = ?",
+        (supermarket_id,),
+    ).fetchone()["total"]
+    products = conn.execute(
+        "SELECT COUNT(*) AS total FROM products WHERE supermarket_id = ?",
+        (supermarket_id,),
+    ).fetchone()["total"]
+    offers = conn.execute(
+        """
+        SELECT
+            COUNT(*) AS offers,
+            COUNT(DISTINCT p.category_id) AS categories
+        FROM offers o
+        JOIN products p ON p.id = o.product_id
+        WHERE p.supermarket_id = ? AND o.is_active = 1
+        """,
+        (supermarket_id,),
+    ).fetchone()
+
+    return SupermarketOverview(
+        slug=slug,
+        name=str(supermarket["name"]),
+        stores=int(stores),
+        categories=int(offers["categories"]),
+        products=int(products),
+        active_offers=int(offers["offers"]),
+        last_run=_latest_run(conn, supermarket_id),
+    )
+
+
+def list_overviews(conn: sqlite3.Connection) -> list[SupermarketOverview]:
+    """Return one overview per registered collector, in alphabetical order."""
+    return [_overview_for_slug(conn, slug) for slug in registered_slugs()]
+
+
+def _global_last_run(conn: sqlite3.Connection) -> ScrapeRunRecord | None:
+    """Return the most recent scrape run across every supermarket."""
+    row = conn.execute(
+        """
+        SELECT
+            r.id,
+            s.slug AS supermarket_slug,
+            r.store_id,
+            r.started_at,
+            r.finished_at,
+            r.status,
+            r.items_found,
+            r.items_new,
+            r.items_updated,
+            r.error
+        FROM scrape_runs r
+        JOIN supermarkets s ON s.id = r.supermarket_id
+        ORDER BY r.started_at DESC, r.id DESC
+        LIMIT 1
+        """
+    ).fetchone()
+    return None if row is None else _run_from_row(row)
+
+
+def global_overview(conn: sqlite3.Connection) -> SupermarketOverview:
+    """Return catalog totals across every supermarket."""
+    counts = catalog_counts(conn)
+    return SupermarketOverview(
+        slug=None,
+        name="Todos",
+        stores=counts["stores"],
+        categories=counts["categories"],
+        products=counts["products"],
+        active_offers=counts["active_offers"],
+        last_run=_global_last_run(conn),
+    )
