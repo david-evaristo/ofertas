@@ -348,7 +348,7 @@ A API continua **somente leitura**. Revisão por CLI preserva a arquitetura atua
 uv run ruff check .
 uv run pytest
 cd frontend && npm run lint && npm run test && npm run build
-uv run python scripts/e2e_comparison_smoke.py
+uv run python -m app.tui.e2e
 ```
 
 ---
