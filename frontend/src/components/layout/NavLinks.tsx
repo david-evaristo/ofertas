@@ -2,6 +2,7 @@ import { NavLink } from "react-router-dom";
 
 const NAV_ITEMS = [
   { to: "/", label: "Ofertas", end: true },
+  { to: "/comparar", label: "Comparar", end: false },
   { to: "/categorias", label: "Categorias", end: false },
   { to: "/supermercados", label: "Supermercados", end: false },
 ];
@@ -11,7 +12,10 @@ const NAV_ITEMS = [
  */
 export function NavLinks() {
   return (
-    <nav aria-label="Navegação principal" className="flex items-center gap-1 sm:gap-2">
+    <nav
+      aria-label="Navegação principal"
+      className="flex min-w-0 items-center gap-1 overflow-x-auto sm:gap-2"
+    >
       {NAV_ITEMS.map((item) => (
         <NavLink
           key={item.to}

@@ -52,7 +52,7 @@ export function AppShell({ children }: AppShellProps) {
             </Link>
           </div>
 
-          <div className="flex w-full items-center justify-between gap-3 sm:w-auto sm:justify-end">
+          <div className="flex w-full min-w-0 items-center justify-between gap-3 sm:w-auto sm:justify-end">
             <NavLinks />
             <Badge variant={healthVariant} className="shrink-0">
               <span
