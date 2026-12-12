@@ -170,7 +170,11 @@ def run_browser_checks(frontend_url: str) -> None:
             page.get_by_role("checkbox", name="Jau Serve").click()
             page.wait_for_url(lambda url: "supermarket=jauserve" in url)
 
-            page.get_by_role("button", name="Próxima").click()
+            page.wait_for_load_state("networkidle")
+            expect(page.get_by_text("Comparable Product 01", exact=True)).to_be_visible()
+            next_button = page.get_by_role("button", name="Próxima")
+            expect(next_button).to_be_enabled()
+            next_button.click()
             page.wait_for_url(lambda url: "offset=20" in url)
             expect(page.get_by_text("Comparable Product 21", exact=True)).to_be_visible()
 
