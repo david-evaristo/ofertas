@@ -1,0 +1,88 @@
+"""Unit tests for terminal-interface formatting helpers."""
+
+from datetime import UTC, datetime
+
+from app.tui.formatting import (
+    format_relative_time,
+    format_result,
+    parse_json_result,
+    parse_log_line,
+)
+
+
+def test_parse_log_line_formats_info_level() -> None:
+    """Render an INFO line with its color, logger, and message."""
+    markup = parse_log_line(
+        "2026-12-12 14:32:01 | INFO     | app.services.ingestion | Persisted 10/312"
+    )
+
+    assert "#7BFCFF" in markup
+    assert "app.services.ingestion" in markup
+    assert "Persisted 10/312" in markup
+
+
+def test_parse_log_line_escapes_markup_characters() -> None:
+    """Escape square brackets that appear in product names or messages."""
+    markup = parse_log_line(
+        "2026-12-12 14:32:01 | WARNING  | app.services.ingestion | Skipping [promo]"
+    )
+
+    assert "#F2C46B" in markup
+    assert "\\[promo]" in markup
+
+
+def test_parse_log_line_preserves_unstructured_lines() -> None:
+    """Return plain text for lines that do not follow the logging format."""
+    assert parse_log_line("plain [text]") == "plain \\[text]"
+
+
+def test_parse_json_result_accepts_one_object() -> None:
+    """Parse the final JSON summary line emitted by `collect --json`."""
+    payload = parse_json_result('{"slug": "savegnago", "status": "success"}')
+
+    assert payload == {"slug": "savegnago", "status": "success"}
+
+
+def test_parse_json_result_rejects_non_json_lines() -> None:
+    """Ignore ordinary log lines and malformed JSON."""
+    assert parse_json_result("2026-12-12 | INFO | app | message") is None
+    assert parse_json_result("{not json}") is None
+
+
+def test_format_result_summarizes_a_run() -> None:
+    """Render the JSON summary as a readable status line."""
+    markup = format_result(
+        {
+            "status": "partial",
+            "items_found": 312,
+            "items_new": 5,
+            "items_updated": 307,
+            "items_deactivated": 1,
+            "parse_errors": 3,
+            "run_id": 42,
+        }
+    )
+
+    assert "parcial" in markup
+    assert "found 312" in markup
+    assert "new 5" in markup
+    assert "run 42" in markup
+
+
+def test_format_relative_time_uses_compact_units() -> None:
+    """Describe durations in seconds, minutes, hours, and days."""
+    now = datetime(2026, 12, 12, 14, 0, 0, tzinfo=UTC)
+
+    assert format_relative_time("2026-12-12T13:59:30Z", now=now) == "há 30s"
+    assert format_relative_time("2026-12-12T13:30:00Z", now=now) == "há 30min"
+    assert format_relative_time("2026-12-12T12:00:00Z", now=now) == "há 2h"
+    assert format_relative_time("2026-12-10T14:00:00Z", now=now) == "há 2d"
+
+
+def test_format_relative_time_handles_missing_and_future_values() -> None:
+    """Return a dash for missing/invalid values and `agora` for the future."""
+    now = datetime(2026, 12, 12, 14, 0, 0, tzinfo=UTC)
+
+    assert format_relative_time(None, now=now) == "—"
+    assert format_relative_time("not-a-date", now=now) == "—"
+    assert format_relative_time("2026-12-12T15:00:00Z", now=now) == "agora"

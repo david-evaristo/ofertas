@@ -2,8 +2,10 @@
 
 import argparse
 import asyncio
+import json
 import logging
 import sqlite3
+import sys
 from collections.abc import Sequence
 
 from app.config import Settings, get_settings
@@ -11,6 +13,7 @@ from app.domain.exceptions import OffersError
 from app.logging_config import setup_logging
 from app.persistence.database import get_connection, init_db
 from app.persistence.repositories import ScrapeRunRepository
+from app.services.catalog_stats import catalog_counts
 from app.services.ingestion import run_collection
 
 logger = logging.getLogger(__name__)
@@ -26,6 +29,7 @@ def _init_db(args: argparse.Namespace, settings: Settings) -> int:
 
 def _collect(args: argparse.Namespace, settings: Settings) -> int:
     """Run a collector and persist the offers it returns."""
+    emit_json = bool(getattr(args, "json", False))
     logger.info(
         "Collection command started for %s (database: %s)",
         args.slug,
@@ -47,12 +51,28 @@ def _collect(args: argparse.Namespace, settings: Settings) -> int:
         report.parse_errors,
         report.run_id,
     )
-    print(
-        f"Collected {report.items_found} offers from {report.supermarket_slug}: "
-        f"{report.items_new} new, {report.items_updated} updated, "
-        f"{report.items_deactivated} deactivated, {report.parse_errors} invalid "
-        f"(status: {report.status}, run: {report.run_id})"
-    )
+    if emit_json:
+        print(
+            json.dumps(
+                {
+                    "slug": report.supermarket_slug,
+                    "status": report.status,
+                    "items_found": report.items_found,
+                    "items_new": report.items_new,
+                    "items_updated": report.items_updated,
+                    "items_deactivated": report.items_deactivated,
+                    "parse_errors": report.parse_errors,
+                    "run_id": report.run_id,
+                }
+            )
+        )
+    else:
+        print(
+            f"Collected {report.items_found} offers from {report.supermarket_slug}: "
+            f"{report.items_new} new, {report.items_updated} updated, "
+            f"{report.items_deactivated} deactivated, {report.parse_errors} invalid "
+            f"(status: {report.status}, run: {report.run_id})"
+        )
     return 0 if report.status == "success" else 1
 
 
@@ -65,7 +85,7 @@ def _status(args: argparse.Namespace, settings: Settings) -> int:
 
     try:
         with get_connection(db_path) as conn:
-            counts = _catalog_counts(conn)
+            counts = catalog_counts(conn)
             runs = ScrapeRunRepository(conn).list_recent(limit=5)
     except sqlite3.OperationalError as exc:
         print(f"Database not initialized: {db_path} ({exc}). Run `init-db` first.")
@@ -96,26 +116,6 @@ def _status(args: argparse.Namespace, settings: Settings) -> int:
     return 0
 
 
-def _catalog_counts(conn: sqlite3.Connection) -> dict[str, int]:
-    """Return row counts for the main catalog tables."""
-    active_offers = conn.execute(
-        "SELECT COUNT(*) AS total FROM offers WHERE is_active = 1"
-    ).fetchone()["total"]
-    return {
-        "supermarkets": _table_count(conn, "supermarkets"),
-        "stores": _table_count(conn, "stores"),
-        "categories": _table_count(conn, "categories"),
-        "products": _table_count(conn, "products"),
-        "active_offers": int(active_offers),
-    }
-
-
-def _table_count(conn: sqlite3.Connection, table: str) -> int:
-    """Return the number of rows in a trusted catalog table."""
-    row = conn.execute(f"SELECT COUNT(*) AS total FROM {table}").fetchone()
-    return int(row["total"])
-
-
 def build_parser() -> argparse.ArgumentParser:
     """Build the command-line parser with every supported command."""
     parser = argparse.ArgumentParser(
@@ -131,6 +131,11 @@ def build_parser() -> argparse.ArgumentParser:
         "collect", help="Run a collector and persist its offers."
     )
     collect_parser.add_argument("slug", help="Registered supermarket slug, e.g. savegnago.")
+    collect_parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Emit one JSON summary line on stdout and logs on stderr.",
+    )
     collect_parser.set_defaults(handler=_collect)
 
     status_parser = subparsers.add_parser(
@@ -146,7 +151,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     settings = get_settings()
-    setup_logging(settings.log_level)
+    log_stream = sys.stderr if getattr(args, "json", False) else None
+    setup_logging(settings.log_level, stream=log_stream)
 
     try:
         return int(args.handler(args, settings))
