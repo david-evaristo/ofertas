@@ -9,6 +9,7 @@ from app.collectors.registry import (
     registry,
 )
 from app.collectors.savegnago.collector import SavegnagoCollector
+from app.collectors.supertonin.collector import SupertoninCollector
 
 __all__ = [
     "CollectorRegistry",
@@ -16,6 +17,7 @@ __all__ = [
     "RobotsPolicy",
     "SavegnagoCollector",
     "SupermarketCollector",
+    "SupertoninCollector",
     "get_collector",
     "registered_slugs",
     "registry",

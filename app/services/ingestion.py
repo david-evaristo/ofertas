@@ -26,7 +26,7 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_CITY = "Sao Carlos"
 
-_DISPLAY_NAMES = {"jauserve": "Jau Serve"}
+_DISPLAY_NAMES = {"jauserve": "Jau Serve", "supertonin": "Super Tonin"}
 
 
 @dataclass(frozen=True)
@@ -59,6 +59,9 @@ def _region_keys(slug: str, settings: Settings) -> list[str | None]:
     if slug == "jauserve":
         postcodes = settings.jauserve_postcodes
         return list(postcodes) if postcodes else [None]
+    if slug == "supertonin":
+        cd_ids = settings.supertonin_cd_ids
+        return [f"cd-{cd_id}" for cd_id in cd_ids] if cd_ids else [None]
     return [None]
 
 

@@ -3,7 +3,7 @@
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import Field
+from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -40,6 +40,30 @@ class Settings(BaseSettings):
     jauserve_base_url: str = "https://www.jauserve.com.br"
     jauserve_store_postcodes: str = "13560-190,13560-462"
     jauserve_max_pages: int = Field(default=200, ge=1, le=500)
+
+    supertonin_base_url: str = "https://www.supertonin.com.br"
+    supertonin_offers_path: str = "/ofertas"
+    supertonin_api_base_url: str = "https://services.vipcommerce.com.br"
+    supertonin_organization_id: int = Field(default=346, ge=1)
+    supertonin_filial_id: int = Field(default=1, ge=1)
+    supertonin_cd_ids_raw: str = Field(
+        default="8",
+        validation_alias=AliasChoices("SUPERTONIN_CD_IDS", "supertonin_cd_ids_raw"),
+    )
+    supertonin_max_pages: int = Field(default=100, ge=1, le=500)
+    supertonin_page_size: int = Field(default=100, ge=1, le=100)
+
+    @property
+    def supertonin_cd_ids(self) -> list[str]:
+        """Return the configured distribution-center ids without duplicates or spaces."""
+        cd_ids: list[str] = []
+        seen: set[str] = set()
+        for part in self.supertonin_cd_ids_raw.split(","):
+            cd_id = part.strip()
+            if cd_id and cd_id not in seen:
+                seen.add(cd_id)
+                cd_ids.append(cd_id)
+        return cd_ids
 
     @property
     def jauserve_postcodes(self) -> list[str]:
