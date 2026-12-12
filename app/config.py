@@ -32,6 +32,10 @@ class Settings(BaseSettings):
     savegnago_cep: str = "13563-150"
     savegnago_storage_state: Path = Path("recon_out/state.json")
     savegnago_max_pages: int = Field(default=50, ge=1, le=200)
+    savegnago_page_size: int = Field(default=24, ge=1, le=200)
+    savegnago_response_timeout_ms: int = Field(default=8_000, ge=1_000)
+    savegnago_block_assets: bool = True
+    savegnago_visit_showcase: bool = False
 
     jauserve_base_url: str = "https://www.jauserve.com.br"
     jauserve_store_postcodes: str = "13560-190,13560-462"

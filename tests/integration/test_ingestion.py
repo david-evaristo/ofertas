@@ -87,11 +87,13 @@ class StubCollector(SupermarketCollector):
         settings: Settings,
         offers: list[RawOffer] | None = None,
         error: Exception | None = None,
+        complete: bool = True,
     ) -> None:
-        """Store the offers or failure the stub should produce."""
+        """Store the offers, failure, and completion flag the stub should use."""
         super().__init__(settings)
         self._offers = offers or []
         self._error = error
+        self.complete = complete
 
     @property
     def base_url(self) -> str:
@@ -275,6 +277,32 @@ async def test_missing_offers_are_deactivated(
         "SELECT COUNT(*) AS total FROM offers WHERE is_active = 1"
     ).fetchone()["total"]
     assert active == len(raw_offers) - 1
+
+
+async def test_incomplete_collection_skips_deactivation(
+    conn: sqlite3.Connection,
+    settings: Settings,
+    raw_offers: list[RawOffer],
+) -> None:
+    """A partial collection must keep existing offers active and report `partial`."""
+    await run_stub_collection(conn, settings, raw_offers)
+
+    collector = StubCollector(settings, offers=raw_offers[1:], complete=False)
+    report = await run_collection(
+        conn, "savegnago", settings=settings, collector=collector
+    )
+
+    assert report.status == "partial"
+    assert report.items_deactivated == 0
+    active = conn.execute(
+        "SELECT COUNT(*) AS total FROM offers WHERE is_active = 1"
+    ).fetchone()["total"]
+    assert active == len(raw_offers)
+
+    run = ScrapeRunRepository(conn).get(report.run_id)
+    assert run is not None
+    assert run.status == "partial"
+    assert run.error == "incomplete collection; deactivation skipped"
 
 
 async def test_invalid_offer_marks_run_partial(

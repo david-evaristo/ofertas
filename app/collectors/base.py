@@ -57,6 +57,7 @@ class SupermarketCollector(ABC):
     def __init__(self, settings: Settings | None = None) -> None:
         """Store the settings used for the collection run."""
         self.settings = settings or get_settings()
+        self.complete = True
 
     @property
     @abstractmethod
