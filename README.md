@@ -7,7 +7,7 @@
 [![SQLite](https://img.shields.io/badge/SQLite-WAL-003B57.svg?logo=sqlite&logoColor=white)](https://www.sqlite.org/)
 [![Playwright](https://img.shields.io/badge/Playwright-1.66+-2EAD33.svg?logo=playwright&logoColor=white)](https://playwright.dev/)
 [![Ruff](https://img.shields.io/badge/code%20style-ruff-000000.svg)](https://github.com/astral-sh/ruff)
-[![Tests](https://img.shields.io/badge/tests-167%20passed-brightgreen.svg)](#-testes)
+[![Tests](https://img.shields.io/badge/tests-169%20passed-brightgreen.svg)](#-testes)
 
 **Backend em Python para coleta, normalização, armazenamento e consulta de promoções de supermercados de São Carlos/SP, com coletores para Savegnago, Jaú Serve e Super Tonin.**
 
@@ -475,7 +475,7 @@ Todas as variáveis são carregadas do `.env` via `pydantic-settings`. Use [`.en
 ## 🧪 Testes
 
 ```bash
-# Suíte completa (167 testes, sem acesso à rede)
+# Suíte completa (169 testes, sem acesso à rede)
 uv run pytest
 
 # Smoke test E2E da comparação (requer Chromium do Playwright)
