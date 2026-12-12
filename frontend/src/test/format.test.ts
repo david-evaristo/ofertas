@@ -9,9 +9,13 @@ import {
 } from "../utils/format";
 import {
   getDefaultCatalogFilters,
+  getDefaultComparisonFilters,
   hasActiveCatalogFilters,
+  hasActiveComparisonFilters,
   parseCatalogFilters,
+  parseComparisonFilters,
   serializeCatalogFilters,
+  serializeComparisonFilters,
 } from "../utils/queryParams";
 
 describe("format utilities", () => {
@@ -82,6 +86,61 @@ describe("queryParams utilities", () => {
     };
     expect(serializeCatalogFilters(customized).toString()).toBe(
       "q=arroz&category=mercearia&offset=20",
+    );
+  });
+});
+
+describe("comparison queryParams utilities", () => {
+  it("parses comparison defaults", () => {
+    expect(parseComparisonFilters(new URLSearchParams())).toEqual(
+      getDefaultComparisonFilters(),
+    );
+  });
+
+  it("parses repeated supermarket slugs and non-default options", () => {
+    const state = parseComparisonFilters(
+      new URLSearchParams(
+        "q=cafe&category=bebidas&supermarket=savegnago&supermarket=jau-serve&min_supermarkets=3&sort=min_price_asc&offset=20&limit=40",
+      ),
+    );
+
+    expect(state).toEqual({
+      q: "cafe",
+      category: "bebidas",
+      supermarkets: ["savegnago", "jau-serve"],
+      minSupermarkets: 3,
+      sort: "min_price_asc",
+      offset: 20,
+      limit: 40,
+    });
+    expect(hasActiveComparisonFilters(state)).toBe(true);
+  });
+
+  it("falls back to supported values for invalid comparison parameters", () => {
+    const state = parseComparisonFilters(
+      new URLSearchParams("min_supermarkets=9&sort=unknown&offset=-4&limit=500"),
+    );
+
+    expect(state.minSupermarkets).toBe(2);
+    expect(state.sort).toBe("savings_pct_desc");
+    expect(state.offset).toBe(0);
+    expect(state.limit).toBe(20);
+  });
+
+  it("serializes repeated supermarket slugs and omits defaults", () => {
+    const defaults = getDefaultComparisonFilters();
+    expect(serializeComparisonFilters(defaults).toString()).toBe("");
+
+    const customized = {
+      ...defaults,
+      q: "  arroz  ",
+      supermarkets: ["savegnago", "jau-serve"],
+      minSupermarkets: 3 as const,
+      sort: "savings_desc" as const,
+      offset: 20,
+    };
+    expect(serializeComparisonFilters(customized).toString()).toBe(
+      "q=arroz&supermarket=savegnago&supermarket=jau-serve&min_supermarkets=3&sort=savings_desc&offset=20",
     );
   });
 });

@@ -2,9 +2,10 @@
  * Helpers for synchronizing catalog filter and pagination state with URLSearchParams.
  */
 
-import type { OfferSortOption } from "../api/types";
+import type { ComparisonSort, OfferSortOption } from "../api/types";
 
 export const DEFAULT_OFFERS_LIMIT = 20;
+export const DEFAULT_COMPARISON_LIMIT = 20;
 
 /** Normalized catalog filter state stored in the URL query string. */
 export interface CatalogFilterState {
@@ -110,5 +111,138 @@ export function hasActiveCatalogFilters(state: CatalogFilterState): boolean {
       state.minPrice.trim() ||
       state.maxPrice.trim() ||
       state.sort !== "discount_desc",
+  );
+}
+
+/** Minimum number of supermarkets required for a comparison group. */
+export type ComparisonMinSupermarkets = 2 | 3;
+
+/** Normalized comparison filter state stored in the URL query string. */
+export interface ComparisonFilterState {
+  q: string;
+  category: string;
+  supermarkets: string[];
+  minSupermarkets: ComparisonMinSupermarkets;
+  sort: ComparisonSort;
+  offset: number;
+  limit: number;
+}
+
+const COMPARISON_SORT_OPTIONS: ComparisonSort[] = [
+  "savings_pct_desc",
+  "savings_desc",
+  "min_price_asc",
+];
+
+/**
+ * Return the default comparison filter state.
+ */
+export function getDefaultComparisonFilters(): ComparisonFilterState {
+  return {
+    q: "",
+    category: "",
+    supermarkets: [],
+    minSupermarkets: 2,
+    sort: "savings_pct_desc",
+    offset: 0,
+    limit: DEFAULT_COMPARISON_LIMIT,
+  };
+}
+
+/**
+ * Parse `URLSearchParams` into a normalized `ComparisonFilterState`.
+ */
+export function parseComparisonFilters(
+  searchParams: URLSearchParams,
+): ComparisonFilterState {
+  const rawSort = searchParams.get("sort");
+  const sort: ComparisonSort = COMPARISON_SORT_OPTIONS.includes(
+    rawSort as ComparisonSort,
+  )
+    ? (rawSort as ComparisonSort)
+    : "savings_pct_desc";
+
+  const rawMinSupermarkets = Number.parseInt(
+    searchParams.get("min_supermarkets") ?? "2",
+    10,
+  );
+  const minSupermarkets: ComparisonMinSupermarkets =
+    rawMinSupermarkets === 3 ? 3 : 2;
+
+  const rawOffset = Number.parseInt(searchParams.get("offset") ?? "0", 10);
+  const offset = Number.isFinite(rawOffset) && rawOffset >= 0 ? rawOffset : 0;
+
+  const rawLimit = Number.parseInt(
+    searchParams.get("limit") ?? String(DEFAULT_COMPARISON_LIMIT),
+    10,
+  );
+  const limit =
+    Number.isFinite(rawLimit) && rawLimit >= 1 && rawLimit <= 100
+      ? rawLimit
+      : DEFAULT_COMPARISON_LIMIT;
+
+  const supermarkets = searchParams
+    .getAll("supermarket")
+    .map((slug) => slug.trim())
+    .filter(Boolean);
+
+  return {
+    q: searchParams.get("q") ?? "",
+    category: searchParams.get("category") ?? "",
+    supermarkets,
+    minSupermarkets,
+    sort,
+    offset,
+    limit,
+  };
+}
+
+/**
+ * Serialize `ComparisonFilterState` to `URLSearchParams`, repeating supermarket slugs.
+ */
+export function serializeComparisonFilters(
+  state: ComparisonFilterState,
+): URLSearchParams {
+  const next = new URLSearchParams();
+
+  if (state.q.trim()) {
+    next.set("q", state.q.trim());
+  }
+  if (state.category) {
+    next.set("category", state.category);
+  }
+  for (const slug of state.supermarkets) {
+    if (slug.trim()) {
+      next.append("supermarket", slug.trim());
+    }
+  }
+  if (state.minSupermarkets !== 2) {
+    next.set("min_supermarkets", String(state.minSupermarkets));
+  }
+  if (state.sort !== "savings_pct_desc") {
+    next.set("sort", state.sort);
+  }
+  if (state.offset > 0) {
+    next.set("offset", String(state.offset));
+  }
+  if (state.limit !== DEFAULT_COMPARISON_LIMIT) {
+    next.set("limit", String(state.limit));
+  }
+
+  return next;
+}
+
+/**
+ * Check whether any non-default comparison filter is currently active.
+ */
+export function hasActiveComparisonFilters(
+  state: ComparisonFilterState,
+): boolean {
+  return Boolean(
+    state.q.trim() ||
+      state.category ||
+      state.supermarkets.length > 0 ||
+      state.minSupermarkets !== 2 ||
+      state.sort !== "savings_pct_desc",
   );
 }
