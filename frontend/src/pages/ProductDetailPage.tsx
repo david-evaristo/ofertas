@@ -1,7 +1,10 @@
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 
-import { fetchProductDetail } from "../api/endpoints";
+import { fetchProductComparison, fetchProductDetail } from "../api/endpoints";
+import type { ProductComparisonOut } from "../api/types";
+import { ComparisonCard } from "../components/comparison/ComparisonCard";
+import { ComparisonListSkeleton } from "../components/comparison/ComparisonSkeleton";
 import { PriceHistoryChart } from "../components/product/PriceHistoryChart";
 import { ProductMetadata } from "../components/product/ProductMetadata";
 import { Alert } from "../components/ui/Alert";
@@ -25,6 +28,16 @@ export function ProductDetailPage() {
   const { data: product, loading, error, retry } = useAsyncData(
     (signal) => fetchProductDetail(id ?? "", signal),
     [id],
+  );
+
+  const comparisonState = useAsyncData<ProductComparisonOut | null>(
+    (signal) => {
+      if (!product || !product.active_offer) {
+        return Promise.resolve(null);
+      }
+      return fetchProductComparison(id ?? "", signal);
+    },
+    [id, product?.active_offer?.id],
   );
 
   useEffect(() => {
@@ -187,6 +200,58 @@ export function ProductDetailPage() {
           </section>
 
           <PriceHistoryChart history={product.price_history} productName={product.name} />
+
+          {product.active_offer ? (
+            <section
+              aria-label="Comparação de preços entre supermercados"
+              className="space-y-4"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-outline-variant pb-3">
+                <div>
+                  <h2 className="font-display text-2xl text-on-surface">
+                    Comparar preços
+                  </h2>
+                  <p className="mt-1 text-sm text-on-surface-variant">
+                    Preços do mesmo EAN em outros supermercados.
+                  </p>
+                </div>
+                <Badge variant="success">
+                  <span
+                    className="material-symbols-outlined text-[16px]"
+                    aria-hidden="true"
+                  >
+                    join_inner
+                  </span>
+                  <span>Correspondência por EAN</span>
+                </Badge>
+              </div>
+
+              {comparisonState.loading ? (
+                <ComparisonListSkeleton count={1} />
+              ) : comparisonState.error ? (
+                <Alert
+                  variant="error"
+                  title="Não foi possível carregar a comparação"
+                  onRetry={comparisonState.retry}
+                >
+                  {comparisonState.error.detail}
+                </Alert>
+              ) : comparisonState.data ? (
+                comparisonState.data.supermarket_count > 1 ? (
+                  <ComparisonCard comparison={comparisonState.data} />
+                ) : (
+                  <Alert
+                    variant="info"
+                    title="Sem correspondência em outros supermercados"
+                  >
+                    Não encontramos este produto pelo EAN em outra rede. A
+                    comparação depende do mesmo código de barras em pelo menos
+                    dois supermercados.
+                  </Alert>
+                )
+              ) : null}
+            </section>
+          ) : null}
         </>
       ) : null}
     </div>
