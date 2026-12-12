@@ -1,5 +1,6 @@
 """Tests for the Textual collection interface using a fake runner."""
 
+import sys
 import threading
 import time
 from collections.abc import Callable
@@ -11,6 +12,7 @@ from textual.widgets import Button
 
 from app.config import Settings
 from app.persistence.database import connect, init_db
+from app.tui import services
 from app.tui.app import ALL_SLUG, OfertasTui
 from app.tui.runner import CollectionResult
 from app.tui.widgets import CollectionLog, CollectionMenu, SummaryPanel
@@ -135,9 +137,29 @@ def _option_ids(app: OfertasTui) -> list[str]:
     ]
 
 
-async def test_lists_every_supermarket_plus_all(settings: Settings) -> None:
+@pytest.fixture
+def tui_app_factory(
+    settings: Settings, tmp_path: Path
+) -> Callable[[FakeRunner], OfertasTui]:
+    """Build an OfertasTui instance isolated to `tmp_path` state and log directories."""
+
+    def factory(runner: FakeRunner) -> OfertasTui:
+        """Create the TUI with isolated service directories."""
+        return OfertasTui(
+            runner=runner,
+            settings=settings,
+            state_dir=tmp_path / "run",
+            log_dir=tmp_path / "logs",
+        )
+
+    return factory
+
+
+async def test_lists_every_supermarket_plus_all(
+    tui_app_factory: Callable[[FakeRunner], OfertasTui],
+) -> None:
     """Show the synthetic `Todos` item followed by registered slugs."""
-    app = OfertasTui(runner=FakeRunner(), settings=settings)
+    app = tui_app_factory(FakeRunner())
 
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.pause()
@@ -151,11 +173,11 @@ async def test_lists_every_supermarket_plus_all(settings: Settings) -> None:
 
 
 async def test_highlighting_updates_summary_without_collecting(
-    settings: Settings,
+    tui_app_factory: Callable[[FakeRunner], OfertasTui],
 ) -> None:
     """Move the selection and refresh the summary without running a collector."""
     runner = FakeRunner()
-    app = OfertasTui(runner=runner, settings=settings)
+    app = tui_app_factory(runner)
 
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.pause()
@@ -170,11 +192,11 @@ async def test_highlighting_updates_summary_without_collecting(
 
 
 async def test_enter_collects_only_the_highlighted_supermarket(
-    settings: Settings,
+    tui_app_factory: Callable[[FakeRunner], OfertasTui],
 ) -> None:
     """Collect the highlighted slug when Enter is pressed."""
     runner = FakeRunner()
-    app = OfertasTui(runner=runner, settings=settings)
+    app = tui_app_factory(runner)
 
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.pause()
@@ -186,10 +208,12 @@ async def test_enter_collects_only_the_highlighted_supermarket(
         assert runner.calls == ["jauserve"]
 
 
-async def test_log_panel_renders_streamed_lines(settings: Settings) -> None:
+async def test_log_panel_renders_streamed_lines(
+    tui_app_factory: Callable[[FakeRunner], OfertasTui],
+) -> None:
     """Render streamed CLI lines as text without leaking markup tags."""
     runner = FakeRunner()
-    app = OfertasTui(runner=runner, settings=settings)
+    app = tui_app_factory(runner)
 
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.pause()
@@ -209,10 +233,12 @@ async def test_log_panel_renders_streamed_lines(settings: Settings) -> None:
         assert "[#7BFCFF]" not in text
 
 
-async def test_collect_all_runs_every_slug_in_order(settings: Settings) -> None:
+async def test_collect_all_runs_every_slug_in_order(
+    tui_app_factory: Callable[[FakeRunner], OfertasTui],
+) -> None:
     """Collect every registered supermarket in sequence with `a`."""
     runner = FakeRunner()
-    app = OfertasTui(runner=runner, settings=settings)
+    app = tui_app_factory(runner)
 
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.pause()
@@ -223,10 +249,12 @@ async def test_collect_all_runs_every_slug_in_order(settings: Settings) -> None:
         assert runner.calls == ["jauserve", "savegnago", "supertonin"]
 
 
-async def test_clicking_an_option_does_not_collect(settings: Settings) -> None:
+async def test_clicking_an_option_does_not_collect(
+    tui_app_factory: Callable[[FakeRunner], OfertasTui],
+) -> None:
     """Move the highlight on click but only collect through keyboard actions."""
     runner = FakeRunner()
-    app = OfertasTui(runner=runner, settings=settings)
+    app = tui_app_factory(runner)
 
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.pause()
@@ -239,10 +267,12 @@ async def test_clicking_an_option_does_not_collect(settings: Settings) -> None:
         assert runner.calls == []
 
 
-async def test_actions_are_disabled_while_collecting(settings: Settings) -> None:
+async def test_actions_are_disabled_while_collecting(
+    tui_app_factory: Callable[[FakeRunner], OfertasTui],
+) -> None:
     """Ignore refresh and collect-all while a collection is in progress."""
     runner = BlockingRunner()
-    app = OfertasTui(runner=runner, settings=settings)
+    app = tui_app_factory(runner)
 
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.pause()
@@ -271,11 +301,11 @@ async def test_actions_are_disabled_while_collecting(settings: Settings) -> None
 
 
 async def test_button_collects_the_highlighted_supermarket(
-    settings: Settings,
+    tui_app_factory: Callable[[FakeRunner], OfertasTui],
 ) -> None:
     """Collect the highlighted supermarket when the Collect button is pressed."""
     runner = FakeRunner()
-    app = OfertasTui(runner=runner, settings=settings)
+    app = tui_app_factory(runner)
 
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.pause()
@@ -289,11 +319,11 @@ async def test_button_collects_the_highlighted_supermarket(
 
 
 async def test_cancel_button_stops_the_running_collection(
-    settings: Settings,
+    tui_app_factory: Callable[[FakeRunner], OfertasTui],
 ) -> None:
     """Stop the running collection when the Cancel button is pressed."""
     runner = BlockingRunner()
-    app = OfertasTui(runner=runner, settings=settings)
+    app = tui_app_factory(runner)
 
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.pause()
@@ -310,12 +340,65 @@ async def test_cancel_button_stops_the_running_collection(
         assert runner.calls == ["jauserve"]
 
 
-async def test_narrow_terminal_stacks_the_panels(settings: Settings) -> None:
+async def test_narrow_terminal_stacks_the_panels(
+    tui_app_factory: Callable[[FakeRunner], OfertasTui],
+) -> None:
     """Apply the `narrow` class below 100 columns."""
-    app = OfertasTui(runner=FakeRunner(), settings=settings)
+    app = tui_app_factory(FakeRunner())
 
     async with app.run_test(size=(80, 40)) as pilot:
         await pilot.pause()
 
         main = app.query_one("#main")
         assert main.has_class("narrow")
+
+
+async def test_on_mount_reconnects_running_service_and_can_stop_it(
+    settings: Settings, tmp_path: Path
+) -> None:
+    """Detect a previously started service on mount, update its button, and stop it."""
+    state_dir = tmp_path / "run"
+    log_dir = tmp_path / "logs"
+    script = (
+        "import ctypes, time;"
+        f"ctypes.CDLL(None).prctl(15, b'{services.API_PROCESS_MARKER}', 0, 0, 0);"
+        "print('service-ready', flush=True);"
+        "time.sleep(30)"
+    )
+    starter = services.ManagedProcess(
+        "api",
+        [sys.executable, "-c", script],
+        cwd=tmp_path,
+        on_line=lambda _line: None,
+        log_dir=log_dir,
+        state_dir=state_dir,
+        port=services.DEFAULT_API_PORT,
+        process_marker=services.API_PROCESS_MARKER,
+    )
+    starter.start()
+    try:
+        app = OfertasTui(
+            runner=FakeRunner(),
+            settings=settings,
+            state_dir=state_dir,
+            log_dir=log_dir,
+        )
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause()
+            api_button = app.query_one("#toggle-api", Button)
+            front_button = app.query_one("#toggle-front", Button)
+
+            assert str(api_button.label) == "Parar API"
+            assert api_button.variant == "error"
+            assert str(front_button.label) == "Iniciar Front"
+            assert front_button.variant == "success"
+
+            log_text = "\n".join(str(line) for line in app.query_one(CollectionLog).lines)
+            assert "api já em execução" in log_text
+
+            await pilot.click("#toggle-api")
+            await _settle(pilot, lambda: str(api_button.label) == "Iniciar API")
+            assert api_button.variant == "success"
+            assert not (state_dir / "api.json").exists()
+    finally:
+        starter.stop(grace=1.0)

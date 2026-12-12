@@ -54,11 +54,15 @@ class OfertasTui(App[None]):
         *,
         runner: CollectRunner | None = None,
         settings: Settings | None = None,
+        state_dir: Path | None = None,
+        log_dir: Path | None = None,
     ) -> None:
         """Create the interface with an optional runner and settings override."""
         super().__init__()
         self._settings = settings or get_settings()
         self._runner = runner or SubprocessCollectRunner()
+        self._state_dir = state_dir or services.DEFAULT_STATE_DIR
+        self._log_dir = log_dir or services.DEFAULT_LOG_DIR
         self._collecting = False
         self._active_slugs: set[str] = set()
         self._services: dict[str, services.ManagedProcess] = {}
@@ -94,6 +98,8 @@ class OfertasTui(App[None]):
         self._append_markup(
             "[#A6A38E]Pronto. Selecione um supermercado e clique em Coletar.[/]"
         )
+        self._attach_running_services()
+        self._sync_service_buttons()
 
     def on_unmount(self) -> None:
         """Terminate the collection and E2E run; managed servers keep running."""
@@ -146,6 +152,27 @@ class OfertasTui(App[None]):
 
     # --- Servers and E2E ----------------------------------------------------
 
+    def _attach_running_services(self) -> None:
+        """Reconnect to any API or frontend servers still running from an earlier TUI."""
+        specs = (
+            ("api", services.DEFAULT_API_PORT, services.API_PROCESS_MARKER),
+            ("front", services.DEFAULT_FRONTEND_PORT, services.FRONTEND_PROCESS_MARKER),
+        )
+        for key, port, marker in specs:
+            attached = services.ManagedProcess.attach(
+                key,
+                state_dir=self._state_dir,
+                on_line=lambda line, tag=key: self._service_line(tag, line),
+                on_exit=lambda code, tag=key: self._service_exited(tag, code),
+                expected_marker=marker,
+            )
+            if attached is not None:
+                self._services[key] = attached
+                self._append_markup(
+                    f"[bold #F8ED43]▶ {key} já em execução em "
+                    f"http://{services.LOCAL_HOST}:{port} (PID {attached.pid})[/]"
+                )
+
     def _sync_service_buttons(self) -> None:
         """Reflect the running state of the servers on the buttons."""
         for key, label in (("api", "API"), ("front", "Front")):
@@ -162,11 +189,12 @@ class OfertasTui(App[None]):
         except Exception:  # noqa: BLE001 - the app may already be closing
             return
 
-    def _service_exited(self, key: str, code: int) -> None:
+    def _service_exited(self, key: str, code: int | None) -> None:
         """Report that a managed server ended and refresh the buttons."""
         def update() -> None:
             """Log the exit and refresh buttons on the UI thread."""
-            self._append_markup(f"[#F2C46B]{key} finalizado (código {code})[/]")
+            suffix = f" (código {code})" if code is not None else ""
+            self._append_markup(f"[#F2C46B]{key} finalizado{suffix}[/]")
             self._sync_service_buttons()
 
         try:
@@ -183,6 +211,7 @@ class OfertasTui(App[None]):
             return
         if key == "api":
             port = services.DEFAULT_API_PORT
+            marker = services.API_PROCESS_MARKER
             argv, cwd = services.api_argv(port), services.PROJECT_ROOT
             env = {
                 **os.environ,
@@ -193,10 +222,12 @@ class OfertasTui(App[None]):
             }
         else:
             port = services.DEFAULT_FRONTEND_PORT
+            marker = services.FRONTEND_PROCESS_MARKER
             argv, cwd = services.frontend_argv(port), services.FRONTEND_DIR
             env = {
                 **os.environ,
                 "VITE_API_BASE_URL": "/api",
+                "CI": "true",
             }
         if services.port_in_use(port):
             self._append_markup(f"[#FF9E9E]Porta {port} já está em uso[/]")
@@ -208,6 +239,10 @@ class OfertasTui(App[None]):
             env=env,
             on_line=lambda line: self._service_line(key, line),
             on_exit=lambda code: self._service_exited(key, code),
+            log_dir=self._log_dir,
+            state_dir=self._state_dir,
+            port=port,
+            process_marker=marker,
         )
         try:
             new_process.start()
