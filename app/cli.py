@@ -11,6 +11,7 @@ from app.domain.exceptions import OffersError
 from app.logging_config import setup_logging
 from app.persistence.database import get_connection, init_db
 from app.persistence.repositories import ScrapeRunRepository
+from app.services.catalog_stats import catalog_counts
 from app.services.ingestion import run_collection
 
 logger = logging.getLogger(__name__)
@@ -65,7 +66,7 @@ def _status(args: argparse.Namespace, settings: Settings) -> int:
 
     try:
         with get_connection(db_path) as conn:
-            counts = _catalog_counts(conn)
+            counts = catalog_counts(conn)
             runs = ScrapeRunRepository(conn).list_recent(limit=5)
     except sqlite3.OperationalError as exc:
         print(f"Database not initialized: {db_path} ({exc}). Run `init-db` first.")
@@ -94,26 +95,6 @@ def _status(args: argparse.Namespace, settings: Settings) -> int:
             + (f" error={run.error}" if run.error else "")
         )
     return 0
-
-
-def _catalog_counts(conn: sqlite3.Connection) -> dict[str, int]:
-    """Return row counts for the main catalog tables."""
-    active_offers = conn.execute(
-        "SELECT COUNT(*) AS total FROM offers WHERE is_active = 1"
-    ).fetchone()["total"]
-    return {
-        "supermarkets": _table_count(conn, "supermarkets"),
-        "stores": _table_count(conn, "stores"),
-        "categories": _table_count(conn, "categories"),
-        "products": _table_count(conn, "products"),
-        "active_offers": int(active_offers),
-    }
-
-
-def _table_count(conn: sqlite3.Connection, table: str) -> int:
-    """Return the number of rows in a trusted catalog table."""
-    row = conn.execute(f"SELECT COUNT(*) AS total FROM {table}").fetchone()
-    return int(row["total"])
 
 
 def build_parser() -> argparse.ArgumentParser:
