@@ -7,9 +7,9 @@
 [![SQLite](https://img.shields.io/badge/SQLite-WAL-003B57.svg?logo=sqlite&logoColor=white)](https://www.sqlite.org/)
 [![Playwright](https://img.shields.io/badge/Playwright-1.66+-2EAD33.svg?logo=playwright&logoColor=white)](https://playwright.dev/)
 [![Ruff](https://img.shields.io/badge/code%20style-ruff-000000.svg)](https://github.com/astral-sh/ruff)
-[![Tests](https://img.shields.io/badge/tests-123%20passed-brightgreen.svg)](#-testes)
+[![Tests](https://img.shields.io/badge/tests-142%20passed-brightgreen.svg)](#-testes)
 
-**Backend em Python para coleta, normalização, armazenamento e consulta de promoções de supermercados de São Carlos/SP, com coletores para Savegnago e Jaú Serve.**
+**Backend em Python para coleta, normalização, armazenamento e consulta de promoções de supermercados de São Carlos/SP, com coletores para Savegnago, Jaú Serve e Super Tonin.**
 
 [Visão geral](#-visão-geral) • [Arquitetura](#-arquitetura) • [Estrutura](#-estrutura-do-projeto) • [Quickstart](#-quickstart) • [CLI](#-cli) • [API](#-api-rest) • [Frontend](#-frontend) • [Configuração](#-configuração) • [Testes](#-testes)
 
@@ -24,6 +24,8 @@ O projeto mantém um catálogo local de ofertas de supermercados, com histórico
 O Savegnago usa **VTEX IO** e carrega os produtos via GraphQL (`operationName=Products`). O coletor intercepta passivamente essas respostas usando Playwright, respeita o `robots.txt` e persiste tudo em **SQLite** com deduplicação e histórico.
 
 O Jaú Serve usa **Salesforce Commerce Cloud (Demandware)** e renderiza os produtos no HTML. O coletor seleciona as lojas de São Carlos por CEP, percorre a categoria de promoções (`Rotina`) e extrai os tiles do DOM com Playwright. Como o e-commerce não publica `robots.txt` (HTTP 404), o coletor registra um aviso e segue com acesso irrestrito.
+
+O Super Tonin usa a plataforma **VipCommerce** (SPA Angular) e serve os produtos por uma API JSON hospedada em `services.vipcommerce.com.br`. A API fica atrás de um WAF (Azion), então o coletor carrega `/ofertas` no Chromium, captura os headers autenticados da primeira requisição e usa uma segunda página do navegador para paginar a loja de São Carlos (`centro_distribuicao_id = 8`).
 
 ```text
 Coletor (Playwright) → RawOffer → Processamento → OfferIn → SQLite → API REST (FastAPI)
@@ -107,9 +109,12 @@ ofertas/
 │   │   ├── jauserve/
 │   │   │   ├── collector.py        # Playwright + lojas por CEP + paginação
 │   │   │   └── parser.py           # Tiles do DOM -> RawOffer
-│   │   └── savegnago/
-│   │       ├── collector.py        # Playwright + interceptação GraphQL
-│   │       └── parser.py           # Payload VTEX -> RawOffer
+│   │   ├── savegnago/
+│   │   │   ├── collector.py        # Playwright + interceptação GraphQL
+│   │   │   └── parser.py           # Payload VTEX -> RawOffer
+│   │   └── supertonin/
+│   │       ├── collector.py        # Playwright + API VipCommerce + paginação
+│   │       └── parser.py           # Payload VipCommerce -> RawOffer
 │   ├── processing/
 │   │   ├── prices.py              # Preços, Decimal e desconto
 │   │   ├── categories.py          # Árvore VTEX -> categoria/slug
@@ -125,7 +130,7 @@ ofertas/
 │       ├── deps.py                # Conexão, repositórios e paginação
 │       └── routers/               # supermarkets, categories, products, offers
 ├── tests/
-│   ├── fixtures/                  # Amostra real do Savegnago
+│   ├── fixtures/                  # Amostras reais de Savegnago, Jaú Serve e Super Tonin
 │   ├── unit/                      # Preços, normalização, parser, schema
 │   └── integration/               # Repositórios, ingestão e API
 ├── docs/plan/
@@ -187,6 +192,9 @@ uv run python -m app.cli collect savegnago
 # Coleta as ofertas do Jaú Serve para as duas lojas de São Carlos
 uv run python -m app.cli collect jauserve
 
+# Coleta as ofertas do Super Tonin da loja de São Carlos (CD 8)
+uv run python -m app.cli collect supertonin
+
 # Mostra totais do catálogo e últimas execuções
 uv run python -m app.cli status
 ```
@@ -219,6 +227,7 @@ O script abre o navegador, pede para informar o CEP no site e salva o novo `stat
 | `uv run python -m app.cli init-db` | Cria o schema no banco configurado. |
 | `uv run python -m app.cli collect savegnago` | Executa o coletor, normaliza e persiste; audita em `scrape_runs`. |
 | `uv run python -m app.cli collect jauserve` | Coleta as duas lojas de São Carlos, uma `scrape_run` por loja. |
+| `uv run python -m app.cli collect supertonin` | Coleta a loja de São Carlos do Super Tonin via API VipCommerce, um `scrape_run` por CD. |
 | `uv run python -m app.cli status` | Exibe totais do catálogo e as últimas execuções. |
 
 Os logs saem no `stdout` com timestamp. Ajuste no `.env`:
@@ -373,7 +382,9 @@ O script cria um SQLite temporário, inicia API e Vite em portas livres, percorr
 - No Jaú Serve, a ausência de `robots.txt` (HTTP 404) é registrada e tratada como acesso irrestrito; todas as URLs continuam validadas contra o host do site.
 - A coleta do Jaú Serve seleciona cada CEP configurado com `Delivery-SetPickupStore`, percorre a categoria `Rotina` e segue o botão "carregar mais" até o total de produtos.
 - A coleta é passiva: o coletor não dispara queries GraphQL próprias; apenas lê as respostas que a página já emite.
-- Há delays aleatórios entre scrolls para reduzir carga no site.
+- No Super Tonin, o `robots.txt` do site é validado para `/ofertas`; a API VipCommerce fica em outro host e não publica `robots.txt`. O coletor captura os headers autenticados pelo navegador, recaptura a sessão ao receber `401`/`403` e pagina a API por navegação, contornando o WAF sem chamadas diretas fora do fluxo do browser.
+- Ofertas condicionais do Super Tonin (`quantidade_minima > 1`) usam o preço normal e viram tag de campanha, sem gerar desconto artificial.
+- Há delays aleatórios entre scrolls/páginas para reduzir carga no site.
 - O parser ignora produtos sem nome ou preço e a ingestão marca a execução como `partial` quando alguma oferta não pode ser normalizada.
 - Se a coleta for interrompida por falha de navegação após os retries, a execução é marcada como `partial` e nenhuma oferta ausente é desativada. A CLI retorna código 1 nesse caso.
 - Falhas do coletor são registradas em `scrape_runs` com status `failed`, erro e `finished_at`, e depois relançadas para a CLI retornar código de erro.
@@ -405,6 +416,14 @@ Todas as variáveis são carregadas do `.env` via `pydantic-settings`. Use [`.en
 | `SAVEGNAGO_VISIT_SHOWCASE` | `false` | Visita `/promocoes` para descobrir clusters antes das listagens fixas. |
 | `JAUSERVE_BASE_URL` | `https://www.jauserve.com.br` | Site alvo. |
 | `JAUSERVE_STORE_POSTCODES` | `13560-190,13560-462` | CEPs das lojas monitoradas (separados por vírgula). |
+| `SUPERTONIN_BASE_URL` | `https://www.supertonin.com.br` | Site alvo. |
+| `SUPERTONIN_OFFERS_PATH` | `/ofertas` | Página usada para capturar a sessão autenticada. |
+| `SUPERTONIN_API_BASE_URL` | `https://services.vipcommerce.com.br` | Host da API VipCommerce. |
+| `SUPERTONIN_ORGANIZATION_ID` | `346` | Organização na VipCommerce. |
+| `SUPERTONIN_FILIAL_ID` | `1` | Filial usada nos endpoints. |
+| `SUPERTONIN_CD_IDS` | `8` | Centros de distribuição monitorados (separados por vírgula). `8` é São Carlos. |
+| `SUPERTONIN_MAX_PAGES` | `100` | Limite de páginas por CD. |
+| `SUPERTONIN_PAGE_SIZE` | `100` | Itens por página solicitados à API. |
 | `API_DEFAULT_LIMIT` | `20` | Limite padrão de paginação. |
 | `API_MAX_LIMIT` | `100` | Limite máximo de paginação. |
 
@@ -416,7 +435,7 @@ Todas as variáveis são carregadas do `.env` via `pydantic-settings`. Use [`.en
 ## 🧪 Testes
 
 ```bash
-# Suíte completa (123 testes, sem acesso à rede)
+# Suíte completa (142 testes, sem acesso à rede)
 uv run pytest
 
 # Smoke test E2E da comparação (requer Chromium do Playwright)
@@ -436,7 +455,7 @@ uv run ruff check .
 |---|---|
 | Schema e configuração | [`tests/unit/test_schema.py`](tests/unit/test_schema.py) |
 | Preços e normalização | [`tests/unit/test_prices.py`](tests/unit/test_prices.py), [`tests/unit/test_normalizer.py`](tests/unit/test_normalizer.py) |
-| Parser e coletor | [`tests/unit/test_savegnago_parser.py`](tests/unit/test_savegnago_parser.py), [`tests/unit/test_jauserve_parser.py`](tests/unit/test_jauserve_parser.py) |
+| Parser e coletor | [`tests/unit/test_savegnago_parser.py`](tests/unit/test_savegnago_parser.py), [`tests/unit/test_jauserve_parser.py`](tests/unit/test_jauserve_parser.py), [`tests/unit/test_supertonin_parser.py`](tests/unit/test_supertonin_parser.py) |
 | Repositórios | [`tests/integration/test_repositories.py`](tests/integration/test_repositories.py) |
 | Ingestão e CLI | [`tests/integration/test_ingestion.py`](tests/integration/test_ingestion.py) |
 | API REST | [`tests/integration/test_api.py`](tests/integration/test_api.py) |
