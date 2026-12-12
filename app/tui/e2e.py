@@ -167,14 +167,17 @@ def run_browser_checks(frontend_url: str) -> None:
             assert any("Grocery" in option for option in options), options
             assert not any("Unmatched" in option for option in options), options
 
-            page.get_by_role("checkbox", name="Jau Serve").click()
+            with page.expect_response(
+                lambda r: "/products/compare" in r.url and "supermarket=jauserve" in r.url
+            ):
+                page.get_by_role("checkbox", name="Jau Serve").click()
             page.wait_for_url(lambda url: "supermarket=jauserve" in url)
-
-            page.wait_for_load_state("networkidle")
+            expect(page.get_by_text("Buscando comparações...")).to_be_hidden()
             expect(page.get_by_text("Comparable Product 01", exact=True)).to_be_visible()
             next_button = page.get_by_role("button", name="Próxima")
             expect(next_button).to_be_enabled()
-            next_button.click()
+            with page.expect_response(lambda r: "offset=20" in r.url):
+                next_button.click()
             page.wait_for_url(lambda url: "offset=20" in url)
             expect(page.get_by_text("Comparable Product 21", exact=True)).to_be_visible()
 
