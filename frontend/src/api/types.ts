@@ -119,6 +119,58 @@ export interface ProductDetailOut {
 /** Supported sort orders for `GET /offers`. */
 export type OfferSortOption = "discount_desc" | "price_asc";
 
+/** Strategy used to match equivalent products across supermarkets. */
+export type ComparisonMatchType = "ean";
+
+/** Supported sort orders for `GET /products/compare`. */
+export type ComparisonSort = "savings_pct_desc" | "savings_desc" | "min_price_asc";
+
+/** Best active offer for a product at a single supermarket. */
+export interface ComparisonOfferOut {
+  supermarket_id: number;
+  supermarket_slug: string;
+  supermarket_name: string;
+  product_id: number;
+  product_name: string;
+  store_id: number | null;
+  current_price: DecimalValue;
+  previous_price: DecimalValue | null;
+  discount_pct: DecimalValue | null;
+  valid_from: string | null;
+  valid_until: string | null;
+  source_url: string;
+  collected_at: string;
+}
+
+/** Cross-supermarket price comparison group for an EAN-matched product. */
+export interface ProductComparisonOut {
+  ean: string | null;
+  match_type: ComparisonMatchType;
+  name: string;
+  brand: string | null;
+  unit: string;
+  image_url: string | null;
+  category: CategoryOut | null;
+  supermarket_count: number;
+  min_price: DecimalValue;
+  max_price: DecimalValue;
+  savings_amount: DecimalValue;
+  savings_pct: DecimalValue;
+  best_supermarket_slug: string;
+  offers: ComparisonOfferOut[];
+}
+
+/** Query parameters accepted by `GET /products/compare`. */
+export interface ComparisonQueryParams {
+  q?: string;
+  category?: string;
+  supermarket?: string[];
+  min_supermarkets?: number;
+  sort?: ComparisonSort;
+  limit?: number;
+  offset?: number;
+}
+
 /** Query parameters accepted by `GET /offers`. */
 export interface OffersQueryParams {
   q?: string;

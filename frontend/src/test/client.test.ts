@@ -13,6 +13,23 @@ describe("API client", () => {
     expect(url).toBe("/api/offers?q=cafe&offset=0");
   });
 
+  it("repeats array query parameters for each supermarket", () => {
+    const url = buildApiUrl("/products/compare", {
+      supermarket: ["savegnago", "jau-serve"],
+      min_supermarkets: 2,
+    });
+    expect(url).toBe(
+      "/api/products/compare?supermarket=savegnago&supermarket=jau-serve&min_supermarkets=2",
+    );
+  });
+
+  it("omits empty entries inside array query parameters", () => {
+    const url = buildApiUrl("/products/compare", {
+      supermarket: ["savegnago", "  ", ""],
+    });
+    expect(url).toBe("/api/products/compare?supermarket=savegnago");
+  });
+
   it("parses successful JSON responses", async () => {
     const fetchMock = vi.fn().mockResolvedValue(
       new Response(JSON.stringify({ status: "ok", database: "ok" }), {

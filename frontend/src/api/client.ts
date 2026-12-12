@@ -33,12 +33,22 @@ export function getApiBaseUrl(): string {
   return raw.endsWith("/") ? raw.slice(0, -1) : raw;
 }
 
+/** Scalar or repeated query parameter values accepted by the client. */
+export type QueryParamValue =
+  | string
+  | number
+  | boolean
+  | readonly string[]
+  | null
+  | undefined;
+
 /**
  * Build a full URL with optional query parameters, omitting empty values.
+ * Array values are appended repeatedly, matching FastAPI list query parameters.
  */
 export function buildApiUrl(
   path: string,
-  params?: Record<string, string | number | boolean | null | undefined>,
+  params?: Record<string, QueryParamValue>,
 ): string {
   const normalizedPath = path.startsWith("/") ? path : `/${path}`;
   const base = getApiBaseUrl();
@@ -46,6 +56,14 @@ export function buildApiUrl(
 
   if (params) {
     for (const [key, value] of Object.entries(params)) {
+      if (Array.isArray(value)) {
+        for (const item of value) {
+          if (String(item).trim() !== "") {
+            search.append(key, String(item));
+          }
+        }
+        continue;
+      }
       if (value !== undefined && value !== null && String(value).trim() !== "") {
         search.set(key, String(value));
       }
@@ -114,7 +132,7 @@ function extractErrorDetail(payload: unknown, status: number): string {
 export async function apiGet<T>(
   path: string,
   options?: {
-    params?: Record<string, string | number | boolean | null | undefined>;
+    params?: Record<string, QueryParamValue>;
     signal?: AbortSignal;
   },
 ): Promise<T> {

@@ -5,10 +5,12 @@
 import { apiGet } from "./client";
 import type {
   CategoryWithCountOut,
+  ComparisonQueryParams,
   HealthOut,
   OfferOut,
   OffersQueryParams,
   PaginatedResponse,
+  ProductComparisonOut,
   ProductDetailOut,
   StoreOut,
   SupermarketOut,
@@ -53,6 +55,40 @@ export function fetchProductDetail(
   return apiGet<ProductDetailOut>(`/products/${encodeURIComponent(String(productId))}`, {
     signal,
   });
+}
+
+/**
+ * Fetch paginated products with active offers across multiple supermarkets.
+ */
+export function fetchProductComparisons(
+  params: ComparisonQueryParams,
+  signal?: AbortSignal,
+): Promise<PaginatedResponse<ProductComparisonOut>> {
+  return apiGet<PaginatedResponse<ProductComparisonOut>>("/products/compare", {
+    params: {
+      q: params.q,
+      category: params.category,
+      supermarket: params.supermarket,
+      min_supermarkets: params.min_supermarkets,
+      sort: params.sort,
+      limit: params.limit,
+      offset: params.offset,
+    },
+    signal,
+  });
+}
+
+/**
+ * Fetch the cross-supermarket comparison group for a single product.
+ */
+export function fetchProductComparison(
+  productId: number | string,
+  signal?: AbortSignal,
+): Promise<ProductComparisonOut> {
+  return apiGet<ProductComparisonOut>(
+    `/products/${encodeURIComponent(String(productId))}/compare`,
+    { signal },
+  );
 }
 
 /**
