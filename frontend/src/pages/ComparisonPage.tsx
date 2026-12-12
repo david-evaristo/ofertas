@@ -9,12 +9,18 @@ import {
 import { ComparisonCard } from "../components/comparison/ComparisonCard";
 import { ComparisonEmptyState } from "../components/comparison/ComparisonEmptyState";
 import { ComparisonFilterBar } from "../components/comparison/ComparisonFilterBar";
-import { ComparisonListSkeleton } from "../components/comparison/ComparisonSkeleton";
+import { ComparisonListItem } from "../components/comparison/ComparisonListItem";
+import {
+  ComparisonCompactListSkeleton,
+  ComparisonListSkeleton,
+} from "../components/comparison/ComparisonSkeleton";
 import { Alert } from "../components/ui/Alert";
 import { Badge } from "../components/ui/Badge";
 import { Pagination } from "../components/ui/Pagination";
+import { ViewModeToggle } from "../components/ui/ViewModeToggle";
 import { useAsyncData } from "../hooks/useAsyncData";
 import { useDebouncedValue } from "../hooks/useDebouncedValue";
+import { useViewMode } from "../hooks/useViewMode";
 import {
   type ComparisonFilterState,
   getDefaultComparisonFilters,
@@ -34,6 +40,10 @@ export function ComparisonPage() {
   );
   const [searchInput, setSearchInput] = useState(filters.q);
   const debouncedSearch = useDebouncedValue(searchInput, 300);
+  const [viewMode, setViewMode] = useViewMode(
+    "ofertas:comparison_view_mode",
+    "grid",
+  );
 
   useEffect(() => {
     document.title = "Comparar preços | Se Ta Caro Não Compra";
@@ -164,18 +174,26 @@ export function ComparisonPage() {
           aria-label="Resultados da comparação de preços"
           className="min-w-0 flex-1 space-y-5"
         >
-          <p className="text-sm font-medium text-on-surface-variant">
-            {comparisonsState.loading
-              ? "Buscando comparações..."
-              : comparisonsState.data
-                ? `${comparisonsState.data.total} produto${
-                    comparisonsState.data.total === 1 ? "" : "s"
-                  } com correspondência`
-                : "Comparações"}
-          </p>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-sm font-medium text-on-surface-variant">
+              {comparisonsState.loading
+                ? "Buscando comparações..."
+                : comparisonsState.data
+                  ? `${comparisonsState.data.total} produto${
+                      comparisonsState.data.total === 1 ? "" : "s"
+                    } com correspondência`
+                  : "Comparações"}
+            </p>
+
+            <ViewModeToggle value={viewMode} onChange={setViewMode} />
+          </div>
 
           {comparisonsState.loading ? (
-            <ComparisonListSkeleton count={4} />
+            viewMode === "list" ? (
+              <ComparisonCompactListSkeleton count={4} />
+            ) : (
+              <ComparisonListSkeleton count={4} />
+            )
           ) : comparisonsState.error ? (
             <Alert
               variant="error"
@@ -192,14 +210,25 @@ export function ComparisonPage() {
             />
           ) : comparisonsState.data ? (
             <>
-              <div className="space-y-4">
-                {comparisonsState.data.items.map((comparison) => (
-                  <ComparisonCard
-                    key={`${comparison.ean ?? comparison.name}-${comparison.offers[0]?.product_id ?? "none"}`}
-                    comparison={comparison}
-                  />
-                ))}
-              </div>
+              {viewMode === "list" ? (
+                <div className="space-y-3">
+                  {comparisonsState.data.items.map((comparison) => (
+                    <ComparisonListItem
+                      key={`${comparison.ean ?? comparison.name}-${comparison.offers[0]?.product_id ?? "none"}`}
+                      comparison={comparison}
+                    />
+                  ))}
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
+                  {comparisonsState.data.items.map((comparison) => (
+                    <ComparisonCard
+                      key={`${comparison.ean ?? comparison.name}-${comparison.offers[0]?.product_id ?? "none"}`}
+                      comparison={comparison}
+                    />
+                  ))}
+                </div>
+              )}
 
               <Pagination
                 total={comparisonsState.data.total}

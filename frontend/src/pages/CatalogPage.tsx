@@ -4,12 +4,18 @@ import { useSearchParams } from "react-router-dom";
 import { fetchCategories, fetchOffers, fetchSupermarkets } from "../api/endpoints";
 import { FilterBar } from "../components/catalog/FilterBar";
 import { OfferCard } from "../components/catalog/OfferCard";
+import { OfferListItem } from "../components/catalog/OfferListItem";
 import { Alert } from "../components/ui/Alert";
 import { Button } from "../components/ui/Button";
 import { Pagination } from "../components/ui/Pagination";
-import { CatalogGridSkeleton } from "../components/ui/Skeleton";
+import {
+  CatalogGridSkeleton,
+  CatalogListSkeleton,
+} from "../components/ui/Skeleton";
+import { ViewModeToggle } from "../components/ui/ViewModeToggle";
 import { useAsyncData } from "../hooks/useAsyncData";
 import { useDebouncedValue } from "../hooks/useDebouncedValue";
+import { useViewMode } from "../hooks/useViewMode";
 import {
   type CatalogFilterState,
   getDefaultCatalogFilters,
@@ -25,6 +31,10 @@ export function CatalogPage() {
   const filters = useMemo(() => parseCatalogFilters(searchParams), [searchParams]);
   const [searchInput, setSearchInput] = useState(filters.q);
   const debouncedSearch = useDebouncedValue(searchInput, 300);
+  const [viewMode, setViewMode] = useViewMode(
+    "ofertas:catalog_view_mode",
+    "grid",
+  );
 
   useEffect(() => {
     document.title = "Se Ta Caro Não Compra | Catálogo de Ofertas";
@@ -130,10 +140,16 @@ export function CatalogPage() {
                   ? `${offersState.data.total} oferta${offersState.data.total === 1 ? "" : "s"} encontrada${offersState.data.total === 1 ? "" : "s"}`
                   : "Ofertas"}
             </p>
+
+            <ViewModeToggle value={viewMode} onChange={setViewMode} />
           </div>
 
           {offersState.loading ? (
-            <CatalogGridSkeleton count={6} />
+            viewMode === "list" ? (
+              <CatalogListSkeleton count={6} />
+            ) : (
+              <CatalogGridSkeleton count={6} />
+            )
           ) : offersState.error ? (
             <Alert
               variant="error"
@@ -167,11 +183,19 @@ export function CatalogPage() {
             </div>
           ) : offersState.data ? (
             <>
-              <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
-                {offersState.data.items.map((offer) => (
-                  <OfferCard key={offer.id} offer={offer} />
-                ))}
-              </div>
+              {viewMode === "list" ? (
+                <div className="flex flex-col gap-3">
+                  {offersState.data.items.map((offer) => (
+                    <OfferListItem key={offer.id} offer={offer} />
+                  ))}
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
+                  {offersState.data.items.map((offer) => (
+                    <OfferCard key={offer.id} offer={offer} />
+                  ))}
+                </div>
+              )}
 
               <Pagination
                 total={offersState.data.total}

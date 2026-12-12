@@ -32,9 +32,39 @@ export function ComparisonCardSkeleton() {
 
 export function ComparisonListSkeleton({ count = 4 }: { count?: number }) {
   return (
-    <div aria-label="Carregando comparações" className="space-y-4">
+    <div
+      aria-label="Carregando comparações"
+      className="grid grid-cols-1 gap-5 xl:grid-cols-2"
+    >
       {Array.from({ length: count }).map((_, index) => (
         <ComparisonCardSkeleton key={index} />
+      ))}
+    </div>
+  );
+}
+
+export function ComparisonCompactListSkeleton({ count = 4 }: { count?: number }) {
+  return (
+    <div aria-label="Carregando comparações" className="space-y-3">
+      {Array.from({ length: count }).map((_, index) => (
+        <div
+          key={index}
+          aria-hidden="true"
+          className="flex animate-pulse flex-col gap-3 rounded-md border border-outline-variant bg-surface-container-lowest p-4 lg:flex-row lg:items-center lg:justify-between"
+        >
+          <div className="flex items-center gap-3 lg:w-[36%]">
+            <div className="h-14 w-14 shrink-0 rounded-md bg-surface-container-low" />
+            <div className="flex-1 space-y-2">
+              <div className="h-4 w-3/4 rounded bg-surface-container-high" />
+              <div className="h-3 w-24 rounded bg-surface-container-low" />
+            </div>
+          </div>
+          <div className="grid flex-1 grid-cols-2 gap-2 sm:grid-cols-3">
+            <div className="h-12 rounded-md bg-surface-container-low" />
+            <div className="h-12 rounded-md bg-surface-container-low" />
+          </div>
+          <div className="h-12 w-36 shrink-0 rounded-md bg-surface-container-high" />
+        </div>
       ))}
     </div>
   );
