@@ -9,7 +9,7 @@ from textual import events, work
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
-from textual.widgets import Footer, Header
+from textual.widgets import Button, Footer, Header
 from textual.widgets.option_list import Option
 
 from app.collectors.registry import registered_slugs
@@ -69,12 +69,17 @@ class OfertasTui(App[None]):
                 yield CollectionMenu(id="supermarkets")
                 yield SummaryPanel(id="summary")
             yield CollectionLog(id="log")
+        with Horizontal(id="actions"):
+            yield Button("Coletar", id="collect", variant="success")
+            yield Button("Coletar todos", id="collect-all", variant="primary")
+            yield Button("Cancelar", id="cancel", variant="error")
         yield Footer()
 
     def on_mount(self) -> None:
-        """Focus the list and load the first overview."""
+        """Focus the list, load the first overview, and set button states."""
         self.query_one(CollectionMenu).focus()
         self._reload_options(ALL_SLUG)
+        self._set_button_state(collecting=False)
 
     def on_unmount(self) -> None:
         """Terminate any collection process still running."""
@@ -102,6 +107,21 @@ class OfertasTui(App[None]):
     ) -> None:
         """Collect the highlighted item when the menu asks for it."""
         self.action_collect()
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        """Dispatch the action associated with a clicked button."""
+        if event.button.id == "collect":
+            self.action_collect()
+        elif event.button.id == "collect-all":
+            self.action_collect_all()
+        elif event.button.id == "cancel":
+            self.action_stop()
+
+    def _set_button_state(self, *, collecting: bool) -> None:
+        """Enable collect buttons while idle and cancel only while collecting."""
+        self.query_one("#collect", Button).disabled = collecting
+        self.query_one("#collect-all", Button).disabled = collecting
+        self.query_one("#cancel", Button).disabled = not collecting
 
     # --- Data loading -----------------------------------------------------
 
@@ -251,6 +271,7 @@ class OfertasTui(App[None]):
         self._collecting = True
         menu = self.query_one(CollectionMenu)
         menu.disabled = True
+        self._set_button_state(collecting=True)
         self.sub_title = f"coletando {', '.join(slugs)}…"
         self._append_log(
             f"[bold #F8ED43]▶ Coleta iniciada:[/] [#E5E2DA]{escape(', '.join(slugs))}[/]"
@@ -306,6 +327,7 @@ class OfertasTui(App[None]):
         menu = self.query_one(CollectionMenu)
         menu.disabled = False
         menu.focus()
+        self._set_button_state(collecting=False)
         self.sub_title = ""
 
         failures = [result for result in results if result.status != "success"]
