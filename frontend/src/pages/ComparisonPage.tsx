@@ -71,17 +71,27 @@ export function ComparisonPage() {
     });
   }, [setSearchParams]);
 
+  const supermarketKey = filters.supermarkets.join(",");
+
   const categoriesState = useAsyncData(
-    (signal) => fetchCategories({ limit: 100, only_comparable: true }, signal),
-    [],
+    (signal) =>
+      fetchCategories(
+        {
+          limit: 100,
+          only_comparable: true,
+          supermarket:
+            filters.supermarkets.length > 0 ? filters.supermarkets : undefined,
+          min_supermarkets: filters.minSupermarkets,
+        },
+        signal,
+      ),
+    [supermarketKey, filters.minSupermarkets],
   );
 
   const supermarketsState = useAsyncData(
     (signal) => fetchSupermarkets({ limit: 100 }, signal),
     [],
   );
-
-  const supermarketKey = filters.supermarkets.join(",");
 
   const comparisonsState = useAsyncData(
     (signal) =>

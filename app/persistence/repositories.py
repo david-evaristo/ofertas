@@ -551,15 +551,33 @@ class CategoryRepository:
         return [CategoryOut.model_validate(dict(row)) for row in rows]
 
     def list_with_offer_counts(
-        self, *, only_comparable: bool = False
+        self,
+        *,
+        only_comparable: bool = False,
+        supermarkets: Sequence[str] | None = None,
+        min_supermarkets: int = 2,
     ) -> list[CategoryWithCountOut]:
         """Return categories with the number of active offers linked to each one.
 
         When ``only_comparable`` is true, restrict the result to categories that
-        contain at least one EAN shared by two or more supermarkets.
+        contain at least one EAN shared by ``min_supermarkets`` distinct
+        supermarkets. The optional ``supermarkets`` filter narrows the matching
+        to the provided chain slugs.
         """
         if only_comparable:
-            ctes = _COMPARISON_BEST_OFFER_CTES.format(supermarket_filter="")
+            clean_supermarkets = [
+                slug.strip() for slug in (supermarkets or ()) if slug and slug.strip()
+            ]
+            supermarket_filter = ""
+            params: list[object] = []
+            if clean_supermarkets:
+                placeholders = ", ".join("?" for _ in clean_supermarkets)
+                supermarket_filter = f"AND s.slug IN ({placeholders})"
+                params.extend(clean_supermarkets)
+
+            ctes = _COMPARISON_BEST_OFFER_CTES.format(
+                supermarket_filter=supermarket_filter
+            )
             rows = self._conn.execute(
                 f"""
                 {ctes},
@@ -567,7 +585,7 @@ class CategoryRepository:
                     SELECT ean
                     FROM filtered_supermarket_ean
                     GROUP BY ean
-                    HAVING COUNT(*) >= 2
+                    HAVING COUNT(*) >= ?
                 ),
                 comparable_categories AS (
                     SELECT DISTINCT category_id
@@ -586,7 +604,8 @@ class CategoryRepository:
                 LEFT JOIN offers o ON o.product_id = p.id AND o.is_active = 1
                 GROUP BY c.id, c.name, c.slug
                 ORDER BY c.name COLLATE NOCASE
-                """
+                """,
+                (*params, max(2, min_supermarkets)),
             ).fetchall()
         else:
             rows = self._conn.execute(

@@ -162,6 +162,7 @@ describe("ComparisonPage", () => {
       .map(([input]) => String(input))
       .find((url) => url.includes("/categories"));
     expect(categoryUrl).toContain("only_comparable=true");
+    expect(categoryUrl).toContain("min_supermarkets=2");
 
     fireEvent.click(screen.getByRole("button", { name: /Próxima/i }));
 
@@ -199,6 +200,13 @@ describe("ComparisonPage", () => {
       expect(lastUrl).toContain("supermarket=savegnago");
       expect(lastUrl).toContain("supermarket=jau-serve");
     });
+
+    const categoryUrls = fetchMock.mock.calls
+      .map(([input]) => String(input))
+      .filter((url) => url.includes("/categories"));
+    const lastCategoryUrl = categoryUrls[categoryUrls.length - 1];
+    expect(lastCategoryUrl).toContain("supermarket=savegnago");
+    expect(lastCategoryUrl).toContain("supermarket=jau-serve");
   });
 
   it("debounces search, shows the empty state, and clears filters", async () => {

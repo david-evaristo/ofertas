@@ -559,6 +559,22 @@ def test_list_with_offer_counts_only_comparable(
     counts = {category.slug: category.offer_count for category in comparable}
 
     assert counts == {"feijao": 2}
+    assert (
+        CategoryRepository(conn).list_with_offer_counts(
+            only_comparable=True, supermarkets=["jauserve"]
+        )
+        == []
+    )
+    assert (
+        CategoryRepository(conn).list_with_offer_counts(
+            only_comparable=True, min_supermarkets=3
+        )
+        == []
+    )
+    filtered = CategoryRepository(conn).list_with_offer_counts(
+        only_comparable=True, supermarkets=["savegnago", "jauserve"]
+    )
+    assert [category.slug for category in filtered] == ["feijao"]
 
 
 def test_get_product_returns_none_for_unknown_id(conn: sqlite3.Connection) -> None:

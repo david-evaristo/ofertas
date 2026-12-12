@@ -328,6 +328,20 @@ def test_compare_products_endpoints(client: TestClient, db_path: Path) -> None:
         "promocoes",
     ]
 
+    single_chain = client.get(
+        "/categories",
+        params={"only_comparable": "true", "supermarket": "savegnago"},
+    )
+    assert single_chain.status_code == 200
+    assert single_chain.json()["total"] == 0
+
+    three_chains = client.get(
+        "/categories",
+        params={"only_comparable": "true", "min_supermarkets": 3},
+    )
+    assert three_chains.status_code == 200
+    assert three_chains.json()["total"] == 0
+
     invalid = client.get("/products/compare", params={"min_supermarkets": 0})
     assert invalid.status_code == 422
 
