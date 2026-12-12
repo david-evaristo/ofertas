@@ -1,0 +1,84 @@
+{
+  "data": [
+    {
+      "produto_id": 3,
+      "descricao": "Green Peas 500 g",
+      "preco": "9.49",
+      "unidade_sigla": "UN",
+      "codigo_barras": "7896200115346",
+      "sku": "SKU-15A",
+      "imagem": "11111111-1111-1111-1111-111111111111.jpg",
+      "link": "green-peas-500-g",
+      "classificacao_mercadologica_id": 221,
+      "marca": {"nome": "Kodilar"},
+      "observacao": "Canned green peas",
+      "oferta": {
+        "nome": "Super Tonin Deal",
+        "tag": "super-tonin-deal",
+        "classe_oferta": "direct-discount",
+        "preco_antigo": "9.49",
+        "preco_oferta": "8.99",
+        "quantidade_minima": 1,
+        "quantidade_maxima": 999,
+        "exibe_preco_original": true
+      }
+    },
+    {
+      "produto_id": 4,
+      "descricao": "White Rice 1 kg",
+      "preco": "24.90",
+      "unidade_sigla": "KG",
+      "codigo_barras": null,
+      "sku": "SKU-20B",
+      "imagem": "22222222-2222-2222-2222-222222222222.jpg",
+      "link": "white-rice-1-kg",
+      "classificacao_mercadologica_id": 222,
+      "marca": "Premium",
+      "observacao": null,
+      "oferta": {
+        "nome": "Buy More Save More",
+        "tag": "buy-more-save-more",
+        "classe_oferta": "more-for-less",
+        "preco_antigo": "24.90",
+        "preco_oferta": "23.90",
+        "quantidade_minima": 6,
+        "quantidade_maxima": 999,
+        "exibe_preco_original": false
+      }
+    },
+    {
+      "produto_id": 5,
+      "descricao": "Sparkling Water 1.5 L",
+      "preco": "8.50",
+      "unidade_sigla": "GL",
+      "codigo_barras": null,
+      "sku": "SKU-30C",
+      "imagem": "33333333-3333-3333-3333-333333333333.jpg",
+      "link": "sparkling-water-1-5-l",
+      "classificacao_mercadologica_id": 30,
+      "marca": "Clear",
+      "observacao": null,
+      "oferta": null
+    },
+    {
+      "produto_id": 6,
+      "descricao": "Invalid product",
+      "preco": null,
+      "unidade_sigla": "UN",
+      "codigo_barras": null,
+      "sku": "SKU-40D",
+      "imagem": null,
+      "link": "invalid-product",
+      "classificacao_mercadologica_id": 999,
+      "marca": null,
+      "observacao": null,
+      "oferta": null
+    }
+  ],
+  "paginator": {
+    "page": 1,
+    "items_per_page": 100,
+    "total_pages": 63,
+    "total_items": 6260
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "data": [
+    {
+      "id": 10,
+      "descricao": "Grocery",
+      "secoes": [
+        {"id": 221, "descricao": "Canned Goods"},
+        {"id": 222, "descricao": "Rice"}
+      ]
+    },
+    {
+      "id": 20,
+      "descricao": "Beverages",
+      "secoes": [
+        {"id": 30, "descricao": "Soft Drinks"}
+      ]
+    }
+  ]
+}
