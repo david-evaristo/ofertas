@@ -318,6 +318,16 @@ def test_compare_products_endpoints(client: TestClient, db_path: Path) -> None:
     assert detail.json()["ean"] == "7894000050720"
     assert len(detail.json()["offers"]) == 2
 
+    comparable_categories = client.get(
+        "/categories", params={"only_comparable": "true"}
+    )
+    assert comparable_categories.status_code == 200
+    assert comparable_categories.json()["total"] == 2
+    assert [item["slug"] for item in comparable_categories.json()["items"]] == [
+        "mercearia",
+        "promocoes",
+    ]
+
     invalid = client.get("/products/compare", params={"min_supermarkets": 0})
     assert invalid.status_code == 422
 

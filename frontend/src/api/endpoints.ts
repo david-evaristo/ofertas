@@ -95,7 +95,7 @@ export function fetchProductComparison(
  * Fetch paginated categories with active offer counts.
  */
 export function fetchCategories(
-  params?: { limit?: number; offset?: number },
+  params?: { limit?: number; offset?: number; only_comparable?: boolean },
   signal?: AbortSignal,
 ): Promise<PaginatedResponse<CategoryWithCountOut>> {
   return apiGet<PaginatedResponse<CategoryWithCountOut>>("/categories", {

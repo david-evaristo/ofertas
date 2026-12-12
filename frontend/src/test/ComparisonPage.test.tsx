@@ -158,6 +158,11 @@ describe("ComparisonPage", () => {
     expect(await screen.findByText("Café Pilão 500g")).toBeInTheDocument();
     expect(screen.getByText("21 produtos com correspondência")).toBeInTheDocument();
 
+    const categoryUrl = fetchMock.mock.calls
+      .map(([input]) => String(input))
+      .find((url) => url.includes("/categories"));
+    expect(categoryUrl).toContain("only_comparable=true");
+
     fireEvent.click(screen.getByRole("button", { name: /Próxima/i }));
 
     expect(await screen.findByText("Segundo produto")).toBeInTheDocument();

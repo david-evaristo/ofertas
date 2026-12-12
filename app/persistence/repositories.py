@@ -550,22 +550,59 @@ class CategoryRepository:
         ).fetchall()
         return [CategoryOut.model_validate(dict(row)) for row in rows]
 
-    def list_with_offer_counts(self) -> list[CategoryWithCountOut]:
-        """Return categories with the number of active offers linked to each one."""
-        rows = self._conn.execute(
-            """
-            SELECT
-                c.id,
-                c.name,
-                c.slug,
-                COUNT(o.id) AS offer_count
-            FROM categories c
-            LEFT JOIN products p ON p.category_id = c.id
-            LEFT JOIN offers o ON o.product_id = p.id AND o.is_active = 1
-            GROUP BY c.id, c.name, c.slug
-            ORDER BY c.name COLLATE NOCASE
-            """
-        ).fetchall()
+    def list_with_offer_counts(
+        self, *, only_comparable: bool = False
+    ) -> list[CategoryWithCountOut]:
+        """Return categories with the number of active offers linked to each one.
+
+        When ``only_comparable`` is true, restrict the result to categories that
+        contain at least one EAN shared by two or more supermarkets.
+        """
+        if only_comparable:
+            ctes = _COMPARISON_BEST_OFFER_CTES.format(supermarket_filter="")
+            rows = self._conn.execute(
+                f"""
+                {ctes},
+                comparable_eans AS (
+                    SELECT ean
+                    FROM filtered_supermarket_ean
+                    GROUP BY ean
+                    HAVING COUNT(*) >= 2
+                ),
+                comparable_categories AS (
+                    SELECT DISTINCT category_id
+                    FROM filtered_supermarket_ean
+                    WHERE category_id IS NOT NULL
+                      AND ean IN (SELECT ean FROM comparable_eans)
+                )
+                SELECT
+                    c.id,
+                    c.name,
+                    c.slug,
+                    COUNT(o.id) AS offer_count
+                FROM categories c
+                JOIN comparable_categories cc ON cc.category_id = c.id
+                LEFT JOIN products p ON p.category_id = c.id
+                LEFT JOIN offers o ON o.product_id = p.id AND o.is_active = 1
+                GROUP BY c.id, c.name, c.slug
+                ORDER BY c.name COLLATE NOCASE
+                """
+            ).fetchall()
+        else:
+            rows = self._conn.execute(
+                """
+                SELECT
+                    c.id,
+                    c.name,
+                    c.slug,
+                    COUNT(o.id) AS offer_count
+                FROM categories c
+                LEFT JOIN products p ON p.category_id = c.id
+                LEFT JOIN offers o ON o.product_id = p.id AND o.is_active = 1
+                GROUP BY c.id, c.name, c.slug
+                ORDER BY c.name COLLATE NOCASE
+                """
+            ).fetchall()
         return [CategoryWithCountOut.model_validate(dict(row)) for row in rows]
 
 

@@ -72,7 +72,7 @@ export function ComparisonPage() {
   }, [setSearchParams]);
 
   const categoriesState = useAsyncData(
-    (signal) => fetchCategories({ limit: 100 }, signal),
+    (signal) => fetchCategories({ limit: 100, only_comparable: true }, signal),
     [],
   );
 

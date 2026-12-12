@@ -509,6 +509,58 @@ def test_list_categories_with_offer_counts(
     assert counts == {"feijao": 1, "graos": 1, "sem-ofertas": 0}
 
 
+def test_list_with_offer_counts_only_comparable(
+    conn: sqlite3.Connection, supermarket_id: int, store_id: int
+) -> None:
+    """Restrict categories to those with an EAN shared by two or more supermarkets."""
+    jau_id = SupermarketRepository(conn).upsert(
+        slug="jauserve",
+        name="Jau Serve",
+        website="https://www.jauserve.com.br",
+        city="Sao Carlos",
+    )
+    StoreRepository(conn).upsert(
+        supermarket_id=jau_id,
+        region_key="13560-190",
+        name="Jau Serve Centro",
+        city="Sao Carlos",
+    )
+    products = ProductRepository(conn)
+    products.upsert_offer(
+        make_offer(
+            external_id="1",
+            ean="7891000100103",
+            category_name="Feijao",
+            category_slug="feijao",
+        )
+    )
+    products.upsert_offer(
+        make_offer(
+            external_id="2",
+            ean="7891000100103",
+            category_name="Feijao",
+            category_slug="feijao",
+            supermarket_slug="jauserve",
+            store_region_key="13560-190",
+        )
+    )
+    products.upsert_offer(
+        make_offer(
+            external_id="3",
+            name="Arroz Branco 5kg",
+            ean="7891000100110",
+            category_name="Graos",
+            category_slug="graos",
+        )
+    )
+    CategoryRepository(conn).upsert("Sem Ofertas", "sem-ofertas")
+
+    comparable = CategoryRepository(conn).list_with_offer_counts(only_comparable=True)
+    counts = {category.slug: category.offer_count for category in comparable}
+
+    assert counts == {"feijao": 2}
+
+
 def test_get_product_returns_none_for_unknown_id(conn: sqlite3.Connection) -> None:
     """Return None instead of raising for a missing product."""
     assert ProductRepository(conn).get_product(999) is None
