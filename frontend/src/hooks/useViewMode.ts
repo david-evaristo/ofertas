@@ -20,7 +20,7 @@ function readStoredViewMode(storageKey: string, fallback: ViewMode): ViewMode {
  */
 export function useViewMode(
   storageKey: string,
-  defaultMode: ViewMode = "grid",
+  defaultMode: ViewMode = "list",
 ): readonly [ViewMode, (nextMode: ViewMode) => void] {
   const [viewMode, setViewModeState] = useState<ViewMode>(() =>
     readStoredViewMode(storageKey, defaultMode),

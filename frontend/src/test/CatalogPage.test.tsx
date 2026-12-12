@@ -205,14 +205,14 @@ describe("CatalogPage", () => {
 
     const gridButton = screen.getByRole("button", { name: /Grade/i });
     const listButton = screen.getByRole("button", { name: /Lista/i });
-    expect(gridButton).toHaveAttribute("aria-pressed", "true");
-    expect(listButton).toHaveAttribute("aria-pressed", "false");
-
-    fireEvent.click(listButton);
-
     expect(listButton).toHaveAttribute("aria-pressed", "true");
     expect(gridButton).toHaveAttribute("aria-pressed", "false");
-    expect(window.localStorage.getItem("ofertas:catalog_view_mode")).toBe("list");
     expect(screen.getByText("Mercearia")).toBeInTheDocument();
+
+    fireEvent.click(gridButton);
+
+    expect(gridButton).toHaveAttribute("aria-pressed", "true");
+    expect(listButton).toHaveAttribute("aria-pressed", "false");
+    expect(window.localStorage.getItem("ofertas:catalog_view_mode")).toBe("grid");
   });
 });
