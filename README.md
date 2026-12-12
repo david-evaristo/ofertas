@@ -7,7 +7,7 @@
 [![SQLite](https://img.shields.io/badge/SQLite-WAL-003B57.svg?logo=sqlite&logoColor=white)](https://www.sqlite.org/)
 [![Playwright](https://img.shields.io/badge/Playwright-1.66+-2EAD33.svg?logo=playwright&logoColor=white)](https://playwright.dev/)
 [![Ruff](https://img.shields.io/badge/code%20style-ruff-000000.svg)](https://github.com/astral-sh/ruff)
-[![Tests](https://img.shields.io/badge/tests-165%20passed-brightgreen.svg)](#-testes)
+[![Tests](https://img.shields.io/badge/tests-167%20passed-brightgreen.svg)](#-testes)
 
 **Backend em Python para coleta, normalização, armazenamento e consulta de promoções de supermercados de São Carlos/SP, com coletores para Savegnago, Jaú Serve e Super Tonin.**
 
@@ -268,7 +268,9 @@ uv run python -m app.tui
 A TUI lê o SQLite e executa `python -m app.cli collect <slug> --json` como
 subprocesso, então a regra de que a coleta roda apenas pela CLI continua valendo.
 A tela mostra a lista de supermercados, o resumo dinâmico do item em destaque e
-o log ao vivo da execução.
+o log ao vivo da execução. Os botões **Coletar**, **Coletar todos** e
+**Cancelar** executam as mesmas ações do teclado e são habilitados conforme o
+estado da coleta.
 
 ![TUI de coleta](docs/images/tui-collection.svg)
 
@@ -473,7 +475,7 @@ Todas as variáveis são carregadas do `.env` via `pydantic-settings`. Use [`.en
 ## 🧪 Testes
 
 ```bash
-# Suíte completa (165 testes, sem acesso à rede)
+# Suíte completa (167 testes, sem acesso à rede)
 uv run pytest
 
 # Smoke test E2E da comparação (requer Chromium do Playwright)
