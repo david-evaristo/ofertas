@@ -33,7 +33,7 @@ export function CatalogPage() {
   const debouncedSearch = useDebouncedValue(searchInput, 300);
   const [viewMode, setViewMode] = useViewMode(
     "ofertas:catalog_view_mode",
-    "grid",
+    "list",
   );
 
   useEffect(() => {

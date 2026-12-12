@@ -285,15 +285,18 @@ describe("ComparisonPage", () => {
 
     const gridButton = screen.getByRole("button", { name: /Grade/i });
     const listButton = screen.getByRole("button", { name: /Lista/i });
-    expect(gridButton).toHaveAttribute("aria-pressed", "true");
-
-    fireEvent.click(listButton);
-
     expect(listButton).toHaveAttribute("aria-pressed", "true");
-    expect(gridButton).toHaveAttribute("aria-pressed", "false");
-    expect(window.localStorage.getItem("ofertas:comparison_view_mode")).toBe("list");
     expect(
       screen.getByRole("list", { name: "Preços por supermercado" }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(gridButton);
+
+    expect(gridButton).toHaveAttribute("aria-pressed", "true");
+    expect(listButton).toHaveAttribute("aria-pressed", "false");
+    expect(window.localStorage.getItem("ofertas:comparison_view_mode")).toBe("grid");
+    expect(
+      screen.getByRole("heading", { name: "Ofertas por supermercado" }),
     ).toBeInTheDocument();
   });
 });
