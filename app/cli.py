@@ -2,8 +2,10 @@
 
 import argparse
 import asyncio
+import json
 import logging
 import sqlite3
+import sys
 from collections.abc import Sequence
 
 from app.config import Settings, get_settings
@@ -27,6 +29,7 @@ def _init_db(args: argparse.Namespace, settings: Settings) -> int:
 
 def _collect(args: argparse.Namespace, settings: Settings) -> int:
     """Run a collector and persist the offers it returns."""
+    emit_json = bool(getattr(args, "json", False))
     logger.info(
         "Collection command started for %s (database: %s)",
         args.slug,
@@ -48,12 +51,28 @@ def _collect(args: argparse.Namespace, settings: Settings) -> int:
         report.parse_errors,
         report.run_id,
     )
-    print(
-        f"Collected {report.items_found} offers from {report.supermarket_slug}: "
-        f"{report.items_new} new, {report.items_updated} updated, "
-        f"{report.items_deactivated} deactivated, {report.parse_errors} invalid "
-        f"(status: {report.status}, run: {report.run_id})"
-    )
+    if emit_json:
+        print(
+            json.dumps(
+                {
+                    "slug": report.supermarket_slug,
+                    "status": report.status,
+                    "items_found": report.items_found,
+                    "items_new": report.items_new,
+                    "items_updated": report.items_updated,
+                    "items_deactivated": report.items_deactivated,
+                    "parse_errors": report.parse_errors,
+                    "run_id": report.run_id,
+                }
+            )
+        )
+    else:
+        print(
+            f"Collected {report.items_found} offers from {report.supermarket_slug}: "
+            f"{report.items_new} new, {report.items_updated} updated, "
+            f"{report.items_deactivated} deactivated, {report.parse_errors} invalid "
+            f"(status: {report.status}, run: {report.run_id})"
+        )
     return 0 if report.status == "success" else 1
 
 
@@ -112,6 +131,11 @@ def build_parser() -> argparse.ArgumentParser:
         "collect", help="Run a collector and persist its offers."
     )
     collect_parser.add_argument("slug", help="Registered supermarket slug, e.g. savegnago.")
+    collect_parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Emit one JSON summary line on stdout and logs on stderr.",
+    )
     collect_parser.set_defaults(handler=_collect)
 
     status_parser = subparsers.add_parser(
@@ -127,7 +151,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     settings = get_settings()
-    setup_logging(settings.log_level)
+    log_stream = sys.stderr if getattr(args, "json", False) else None
+    setup_logging(settings.log_level, stream=log_stream)
 
     try:
         return int(args.handler(args, settings))
