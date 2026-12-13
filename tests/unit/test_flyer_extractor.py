@@ -266,3 +266,33 @@ def test_merge_ignores_past_year_guess_when_month_day_matches_html() -> None:
     )
     assert all(not item.needs_review for item in merged)
     assert all(item.pdf_valid_until == "2026-12-13" for item in merged)
+
+
+def test_merge_propagates_campaign_only_stores_and_item_fields() -> None:
+    """Propagate band-level `campaign_only_stores` and optional item fields."""
+    merged = merge_band_extractions(
+        [
+            (
+                _band(1, 0),
+                FlyerBandExtraction(
+                    pdf_valid_until="2026-12-20",
+                    campaign_only_stores=["29", "35"],
+                    items=[
+                        FlyerItemExtraction(
+                            name="Stella Pure Gold 350ml",
+                            regular_price=5.99,
+                            club_price=4.69,
+                            club_type="save_ganhe",
+                            min_quantity=8,
+                            item_valid_until="2026-12-12",
+                        )
+                    ],
+                ),
+            )
+        ],
+        known_store_numbers=["29", "33", "35"],
+    )
+    assert len(merged) == 1
+    assert merged[0].campaign_only_stores == ("29", "35")
+    assert merged[0].item.min_quantity == 8
+    assert merged[0].item.item_valid_until == "2026-12-12"

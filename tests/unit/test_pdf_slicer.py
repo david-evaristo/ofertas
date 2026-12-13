@@ -6,7 +6,12 @@ import pymupdf
 import pytest
 
 from app.domain.exceptions import ParserError
-from app.processing.pdf_slicer import diagnose_pdf, slice_pdf_to_bands
+from app.processing.pdf_slicer import (
+    cleanup_expired_flyers,
+    diagnose_pdf,
+    save_flyer_pdf,
+    slice_pdf_to_bands,
+)
 
 
 def _make_synthetic_pdf(page_count: int = 2, *, with_text: bool = False) -> bytes:
@@ -81,5 +86,32 @@ def test_slice_pdf_validates_inputs_and_corrupt_bytes() -> None:
         slice_pdf_to_bands(b"%PDF-1.4", bands_per_page=0)
     with pytest.raises(ValueError):
         slice_pdf_to_bands(b"%PDF-1.4", overlap_ratio=0.6)
+    with pytest.raises(ValueError):
+        slice_pdf_to_bands(b"%PDF-1.4", max_width_px=0)
     with pytest.raises(ParserError):
         diagnose_pdf(b"not a pdf")
+
+
+def test_slice_pdf_to_bands_clamps_width_with_max_width_px() -> None:
+    """Scale down wide pages when `max_width_px` is set."""
+    doc = pymupdf.open()
+    doc.new_page(width=1219, height=1560)
+    try:
+        wide_pdf = doc.tobytes()
+    finally:
+        doc.close()
+
+    bands = slice_pdf_to_bands(wide_pdf, dpi=180, bands_per_page=1, max_width_px=1000)
+    assert len(bands) == 1
+    assert bands[0].width == 1000
+
+
+def test_save_and_cleanup_flyer_pdf(tmp_path: Path) -> None:
+    """Persist PDFs by SHA-256 and remove expired ones based on retention."""
+    sha, saved_path, size = save_flyer_pdf(
+        b"%PDF-1.4 sample", tmp_path, supermarket_slug="savegnago"
+    )
+    assert size == len(b"%PDF-1.4 sample")
+    assert saved_path.parent.name == "savegnago"
+    assert saved_path.name == f"{sha}.pdf"
+    assert cleanup_expired_flyers(tmp_path, retention_days=30, supermarket_slug="savegnago") == 0

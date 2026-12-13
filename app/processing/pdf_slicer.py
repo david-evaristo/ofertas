@@ -1,6 +1,8 @@
 """PDF diagnostics and overlapping horizontal band slicing via PyMuPDF."""
 
+import hashlib
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pymupdf
@@ -68,6 +70,7 @@ def slice_pdf_to_bands(
     dpi: int = 180,
     bands_per_page: int = 3,
     overlap_ratio: float = 0.15,
+    max_width_px: int | None = None,
 ) -> list[PdfBand]:
     """Render each PDF page into overlapping horizontal PNG bands."""
     if dpi < 72:
@@ -76,10 +79,11 @@ def slice_pdf_to_bands(
         raise ValueError(f"bands_per_page must be >= 1, got {bands_per_page}")
     if not 0.0 <= overlap_ratio < 0.5:
         raise ValueError(f"overlap_ratio must be in [0.0, 0.5), got {overlap_ratio}")
+    if max_width_px is not None and max_width_px < 1:
+        raise ValueError(f"max_width_px must be >= 1, got {max_width_px}")
 
     doc = _open_pdf(pdf_source)
-    scale = dpi / 72.0
-    matrix = pymupdf.Matrix(scale, scale)
+    base_scale = dpi / 72.0
     bands: list[PdfBand] = []
 
     try:
@@ -87,6 +91,10 @@ def slice_pdf_to_bands(
             rect = page.rect
             width = float(rect.width)
             height = float(rect.height)
+            scale = base_scale
+            if max_width_px is not None and width * scale > max_width_px:
+                scale = max_width_px / width
+            matrix = pymupdf.Matrix(scale, scale)
             step = height / bands_per_page
             pad = step * overlap_ratio
 
@@ -113,3 +121,40 @@ def slice_pdf_to_bands(
         return bands
     finally:
         doc.close()
+
+
+def save_flyer_pdf(
+    pdf_bytes: bytes,
+    storage_dir: Path,
+    *,
+    supermarket_slug: str = "jauserve",
+) -> tuple[str, Path, int]:
+    """Compute SHA-256 and persist the original flyer PDF to disk idempotently."""
+    sha256 = hashlib.sha256(pdf_bytes).hexdigest()
+    target_dir = storage_dir / supermarket_slug
+    target_dir.mkdir(parents=True, exist_ok=True)
+    target_path = target_dir / f"{sha256}.pdf"
+    if not target_path.exists():
+        target_path.write_bytes(pdf_bytes)
+    return sha256, target_path, len(pdf_bytes)
+
+
+def cleanup_expired_flyers(
+    storage_dir: Path,
+    retention_days: int,
+    *,
+    supermarket_slug: str = "jauserve",
+    now: datetime | None = None,
+) -> int:
+    """Delete locally stored flyer PDFs older than `retention_days`."""
+    target_dir = storage_dir / supermarket_slug
+    if not target_dir.exists():
+        return 0
+    cutoff = (now or datetime.now(UTC)) - timedelta(days=retention_days)
+    cutoff_ts = cutoff.timestamp()
+    removed = 0
+    for pdf_path in target_dir.glob("*.pdf"):
+        if pdf_path.stat().st_mtime < cutoff_ts:
+            pdf_path.unlink()
+            removed += 1
+    return removed

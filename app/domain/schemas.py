@@ -357,6 +357,8 @@ class FlyerItemExtraction(BaseModel):
     club_type: str | None = None
     requires_membership: bool = False
     limit_per_customer: str | None = None
+    min_quantity: int | None = None
+    item_valid_until: str | None = None
     only_stores: list[str] = Field(default_factory=list)
     exclude_stores: list[str] = Field(default_factory=list)
     store_scope: StoreScope = "all"
@@ -370,5 +372,6 @@ class FlyerBandExtraction(BaseModel):
     items: list[FlyerItemExtraction] = Field(default_factory=list)
     pdf_valid_from: str | None = None
     pdf_valid_until: str | None = None
+    campaign_only_stores: list[str] = Field(default_factory=list)
     section_notes: str | None = None
     confidence: float = Field(default=1.0, ge=0.0, le=1.0)

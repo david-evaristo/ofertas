@@ -88,12 +88,14 @@ class GeminiFlyerExtractor:
         max_retries: int = 3,
         prompt_version: str = PROMPT_VERSION,
         parser_version: str = PARSER_VERSION,
+        prompt: str | None = None,
     ) -> None:
         """Configure the Gemini client, concurrency semaphore, and retry policy."""
         self.api_key = api_key
         self.model_name = model_name
         self.prompt_version = prompt_version
         self.parser_version = parser_version
+        self._prompt = prompt.strip() if prompt else _EXTRACTION_PROMPT
         self._semaphore = asyncio.Semaphore(max(1, max_concurrency))
         self._timeout_seconds = timeout_seconds
         self._max_retries = max(0, max_retries)
@@ -120,7 +122,7 @@ class GeminiFlyerExtractor:
         from google.genai import types
 
         client = self._get_client()
-        prompt = _EXTRACTION_PROMPT
+        prompt = self._prompt
         if campaign_title:
             prompt = f"{prompt}\nCampaign title: {campaign_title}"
 
@@ -318,6 +320,7 @@ class MergedFlyerItem:
     pdf_valid_until: str | None
     needs_review: bool
     review_reason: str | None
+    campaign_only_stores: tuple[str, ...] = ()
 
 
 def _round_price(value: float | None) -> Decimal | None:
@@ -381,8 +384,12 @@ def merge_band_extractions(
     # Track distinct regular prices seen per (normalized_name, normalized_unit) across bands.
     prices_by_product: dict[tuple[str, str], set[Decimal | None]] = {}
     deduped: dict[tuple[str, str, Decimal | None], tuple[int, FlyerItemExtraction, list[str]]] = {}
+    campaign_only_stores: list[str] = []
 
     for band, extraction in band_results:
+        for store_code in _normalize_store_list(extraction.campaign_only_stores):
+            if store_code not in campaign_only_stores:
+                campaign_only_stores.append(store_code)
         for item in extraction.items:
             norm_name = _normalize_key_part(item.name)
             norm_unit = _normalize_key_part(item.unit or "un") or "un"
@@ -449,6 +456,7 @@ def merge_band_extractions(
                 pdf_valid_until=pdf_valid_until,
                 needs_review=bool(reasons),
                 review_reason="; ".join(reasons) if reasons else None,
+                campaign_only_stores=tuple(campaign_only_stores),
             )
         )
 
