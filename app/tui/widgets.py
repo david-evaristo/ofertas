@@ -52,9 +52,17 @@ class SummaryPanel(Static):
         database_path: Path,
         *,
         active: bool = False,
+        sitemap_cache_age_seconds: float | None = None,
     ) -> None:
         """Replace the rendered content with a new overview."""
-        self.update(summary_markup(overview, database_path, active=active))
+        self.update(
+            summary_markup(
+                overview,
+                database_path,
+                active=active,
+                sitemap_cache_age_seconds=sitemap_cache_age_seconds,
+            )
+        )
 
 
 class CollectionLog(RichLog):

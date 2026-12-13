@@ -65,6 +65,18 @@ Footer > .footer--key {
     align-horizontal: left;
 }
 
+#progress {
+    width: 100%;
+    height: 1;
+    padding: 0 1;
+    background: #1B1B14;
+    border-top: solid #494734;
+}
+
+.hidden {
+    display: none;
+}
+
 .action-row {
     height: 3;
 }

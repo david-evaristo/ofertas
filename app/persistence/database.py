@@ -50,6 +50,12 @@ _PRICE_HISTORY_MIGRATION_COLUMNS: tuple[tuple[str, str], ...] = (
     ("requires_membership", "INTEGER NOT NULL DEFAULT 0"),
 )
 
+_CATALOG_REFERENCE_MIGRATION_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("product_url", "TEXT"),
+    ("category_path", "TEXT"),
+    ("updated_at", "TEXT"),
+)
+
 
 def _migrate_table_columns(
     conn: sqlite3.Connection,
@@ -78,6 +84,9 @@ def init_db(conn: sqlite3.Connection) -> None:
     _migrate_table_columns(conn, "products", _PRODUCT_MIGRATION_COLUMNS)
     _migrate_table_columns(conn, "offers", _OFFER_MIGRATION_COLUMNS)
     _migrate_table_columns(conn, "price_history", _PRICE_HISTORY_MIGRATION_COLUMNS)
+    _migrate_table_columns(
+        conn, "catalog_reference", _CATALOG_REFERENCE_MIGRATION_COLUMNS
+    )
     ddl = SCHEMA_FILE.read_text(encoding="utf-8")
     conn.executescript(ddl)
     conn.commit()
