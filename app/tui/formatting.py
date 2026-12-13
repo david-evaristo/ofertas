@@ -158,11 +158,36 @@ def option_label(overview: SupermarketOverview, *, active: bool = False) -> Text
     return label
 
 
+def _coverage_text(count: int, total: int) -> str:
+    """Format a `count/total (pct%)` coverage string."""
+    if total <= 0:
+        return "0/0"
+    pct = round((count * 100) / total)
+    return f"{count}/{total} ({pct}%)"
+
+
+def _format_cache_age(seconds: float | None) -> str:
+    """Format a cache age in seconds into a compact Portuguese label."""
+    if seconds is None:
+        return "—"
+    total_seconds = int(seconds)
+    if total_seconds < 60:
+        return f"{total_seconds}s"
+    minutes = total_seconds // 60
+    if minutes < 60:
+        return f"{minutes}min"
+    hours = minutes // 60
+    if hours < 24:
+        return f"{hours}h"
+    return f"{hours // 24}d"
+
+
 def summary_markup(
     overview: SupermarketOverview,
     database_path: Path,
     *,
     active: bool = False,
+    sitemap_cache_age_seconds: float | None = None,
 ) -> str:
     """Render the summary panel for one overview."""
     lines = [
@@ -172,8 +197,17 @@ def summary_markup(
         _leader("Categorias", overview.categories),
         _leader("Produtos", overview.products),
         _leader("Ofertas ativas", overview.active_offers),
-        "",
+        _leader("EAN", _coverage_text(overview.active_with_ean, overview.active_products)),
+        _leader("Imagens", _coverage_text(overview.active_with_image, overview.active_products)),
+        _leader(
+            "Padronizados",
+            _coverage_text(overview.active_standardized, overview.active_products),
+        ),
+        _leader("Catálogo ref.", overview.catalog_reference_count),
     ]
+    if overview.slug is None or overview.slug.startswith("savegnago"):
+        lines.append(_leader("Cache sitemap", _format_cache_age(sitemap_cache_age_seconds)))
+    lines.append("")
 
     if overview.last_run is None:
         lines.append("[#A6A38E]Última coleta:[/] —")

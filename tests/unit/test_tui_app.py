@@ -430,3 +430,25 @@ async def test_tui_enrich_and_standardize_buttons(
         log_text = "\n".join(str(line) for line in app.query_one(CollectionLog).lines)
         assert "Enriquecimento concluído:" in log_text
         assert "Padronização concluída:" in log_text
+
+
+async def test_tui_catalog_sync_buttons_and_log_shortcuts(
+    tui_app_factory: Callable[[FakeRunner], OfertasTui],
+) -> None:
+    """Verify new buttons exist and `v`/`l` shortcuts toggle service logs and clear log."""
+    runner = FakeRunner()
+    app = tui_app_factory(runner)
+
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        assert app.query_one("#sync-catalog", Button) is not None
+        assert app.query_one("#pipeline", Button) is not None
+
+        await pilot.press("v")
+        assert app._show_service_logs is False
+        await pilot.press("v")
+        assert app._show_service_logs is True
+
+        assert len(app.query_one(CollectionLog).lines) > 0
+        await pilot.press("l")
+        assert len(app.query_one(CollectionLog).lines) == 0

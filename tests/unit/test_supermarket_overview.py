@@ -195,3 +195,44 @@ def test_global_overview_totals_all_supermarkets(conn: sqlite3.Connection) -> No
     assert overview.active_offers == 2
     assert overview.last_run is not None
     assert overview.last_run.id == last
+    assert overview.active_products == 2
+    assert overview.active_with_ean == 0
+    assert overview.active_with_image == 0
+    assert overview.active_standardized == 0
+    assert overview.catalog_reference_count == 0
+
+
+def test_overview_counts_enrichment_and_catalog_reference(conn: sqlite3.Connection) -> None:
+    """Overview should report EAN, image, standardization, and catalog_reference totals."""
+    sm_id = _insert_supermarket(conn, "savegnago", "Savegnago")
+    conn.execute("INSERT INTO categories (name, slug) VALUES ('Bebidas', 'bebidas')")
+    p1 = _insert_product(conn, sm_id, 1, "item-a")
+    p2 = _insert_product(conn, sm_id, 1, "item-b")
+    conn.execute(
+        "UPDATE products SET ean = '7896104995594', image_url = 'https://img/a.jpg' WHERE id = ?",
+        (p1,),
+    )
+    _insert_offer(conn, p1, content_hash="h1")
+    _insert_offer(conn, p2, content_hash="h2")
+    conn.execute(
+        """
+        INSERT INTO product_normalizations (
+            product_id, source_hash, canonical_item, canonical_label
+        ) VALUES (?, 'sh1', 'item', 'Item A')
+        """,
+        (p1,),
+    )
+    conn.execute(
+        """
+        INSERT INTO catalog_reference (supermarket_slug, name, dedup_key)
+        VALUES ('savegnago', 'Item Ref', 'ref-1')
+        """
+    )
+    conn.commit()
+
+    overview = next(item for item in list_overviews(conn) if item.slug == "savegnago")
+    assert overview.active_products == 2
+    assert overview.active_with_ean == 1
+    assert overview.active_with_image == 1
+    assert overview.active_standardized == 1
+    assert overview.catalog_reference_count == 1

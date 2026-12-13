@@ -1,5 +1,6 @@
 """Textual application that orchestrates collections through the CLI."""
 
+import asyncio
 import os
 import sqlite3
 import threading
@@ -12,13 +13,17 @@ from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
 from textual.css.query import NoMatches
-from textual.widgets import Button, Footer, Header
+from textual.widgets import Button, Footer, Header, ProgressBar
 from textual.widgets.option_list import Option
 
 from app.collectors.registry import registered_slugs
 from app.config import Settings, get_settings
 from app.persistence.database import connect, get_connection, init_db
 from app.services.enrichment import enrich_active_products
+from app.services.savegnago_catalog_sync import (
+    get_sitemap_cache_age_seconds,
+    sync_savegnago_catalog,
+)
 from app.services.standardization import standardize_active_products
 from app.services.supermarket_overview import (
     SupermarketOverview,
@@ -57,9 +62,13 @@ class OfertasTui(App[None]):
         Binding("enter", "collect", "Coletar PDF"),
         Binding("c", "collect", "Coletar PDF", show=False),
         Binding("a", "collect_all", "Coletar todos", show=False),
+        Binding("s", "sync_catalog", "Sinc. Catálogo"),
         Binding("e", "enrich", "Enriquecer"),
         Binding("p", "standardize", "Padronizar"),
+        Binding("g", "pipeline", "Pipeline", show=False),
         Binding("r", "refresh", "Atualizar"),
+        Binding("l", "clear_log", "Limpar log"),
+        Binding("v", "toggle_service_logs", "Logs API/Front"),
         Binding("escape", "stop", "Parar", show=False),
         Binding("i", "init_db", "Init DB", show=False),
         Binding("b", "toggle_api", "API"),
@@ -85,6 +94,7 @@ class OfertasTui(App[None]):
         self._stop_event = threading.Event()
         self._active_slugs: set[str] = set()
         self._services: dict[str, services.ManagedProcess] = {}
+        self._show_service_logs = True
 
     @property
     def database_path(self) -> Path:
@@ -99,11 +109,14 @@ class OfertasTui(App[None]):
                 yield CollectionMenu(id="supermarkets")
                 yield SummaryPanel(id="summary")
             yield CollectionLog(id="log")
+        yield ProgressBar(id="progress", show_eta=False, classes="hidden")
         with Vertical(id="actions"):
             with Horizontal(classes="action-row"):
                 yield Button("Coletar PDF", id="collect", variant="success")
+                yield Button("Sinc. Catálogo", id="sync-catalog", variant="primary")
                 yield Button("Enriquecer", id="enrich", variant="primary")
                 yield Button("Padronizar", id="standardize", variant="primary")
+                yield Button("Pipeline", id="pipeline", variant="primary")
             with Horizontal(classes="action-row"):
                 yield Button("Cancelar", id="cancel", variant="error")
                 yield Button("Iniciar API", id="toggle-api", variant="success")
@@ -155,10 +168,14 @@ class OfertasTui(App[None]):
         """Dispatch the action associated with a clicked button."""
         if event.button.id == "collect":
             self.action_collect()
+        elif event.button.id == "sync-catalog":
+            self.action_sync_catalog()
         elif event.button.id == "enrich":
             self.action_enrich()
         elif event.button.id == "standardize":
             self.action_standardize()
+        elif event.button.id == "pipeline":
+            self.action_pipeline()
         elif event.button.id == "cancel":
             self.action_stop()
         elif event.button.id == "toggle-api":
@@ -168,10 +185,45 @@ class OfertasTui(App[None]):
 
     def _set_button_state(self, *, collecting: bool) -> None:
         """Enable pipeline buttons while idle and cancel only while running."""
-        self.query_one("#collect", Button).disabled = collecting
-        self.query_one("#enrich", Button).disabled = collecting
-        self.query_one("#standardize", Button).disabled = collecting
+        for button_id in ("#collect", "#sync-catalog", "#enrich", "#standardize", "#pipeline"):
+            self.query_one(button_id, Button).disabled = collecting
         self.query_one("#cancel", Button).disabled = not collecting
+
+    def _enter_busy_state(self, sub_title: str) -> None:
+        """Lock menu/buttons, reset stop event, and show status subtitle."""
+        self._collecting = True
+        self._stop_event.clear()
+        self.query_one(CollectionMenu).disabled = True
+        self._set_button_state(collecting=True)
+        self.sub_title = sub_title
+
+    def _exit_busy_state(self) -> None:
+        """Restore idle UI controls and hide the progress bar."""
+        self._collecting = False
+        self._active_slugs.clear()
+        menu = self.query_one(CollectionMenu)
+        menu.disabled = False
+        menu.focus()
+        self._set_button_state(collecting=False)
+        self.sub_title = ""
+        try:
+            bar = self.query_one("#progress", ProgressBar)
+        except NoMatches:
+            return
+        bar.add_class("hidden")
+
+    def _update_progress(self, current: int, total: int, label: str | None = None) -> None:
+        """Show and update the compact progress bar during multi-item jobs."""
+        if total <= 0:
+            return
+        try:
+            bar = self.query_one("#progress", ProgressBar)
+        except NoMatches:
+            return
+        bar.remove_class("hidden")
+        bar.update(total=total, progress=current)
+        if label:
+            self.sub_title = label
 
     # --- Servers and E2E ----------------------------------------------------
 
@@ -207,6 +259,8 @@ class OfertasTui(App[None]):
 
     def _service_line(self, tag: str, line: str) -> None:
         """Append one output line of a managed server, tolerating app shutdown."""
+        if not self._show_service_logs:
+            return
         try:
             self.call_from_thread(self._append_markup, f"[#7FB2FF]{tag}[/] {escape(line)}")
         except Exception:  # noqa: BLE001 - the app may already be closing
@@ -383,6 +437,9 @@ class OfertasTui(App[None]):
                 if slug == ALL_SLUG
                 else slug in self._active_slugs
             ),
+            sitemap_cache_age_seconds=get_sitemap_cache_age_seconds(
+                self._settings.savegnago_sitemap_cache_path
+            ),
         )
 
     def _overview_for(self, conn: sqlite3.Connection, slug: str) -> SupermarketOverview:
@@ -455,6 +512,76 @@ class OfertasTui(App[None]):
             return None
         return [slug.removesuffix("-physical")]
 
+    def action_clear_log(self) -> None:
+        """Clear all lines from the log panel."""
+        try:
+            self.query_one(CollectionLog).clear()
+        except NoMatches:
+            return
+
+    def action_toggle_service_logs(self) -> None:
+        """Toggle streaming of API/Frontend server output into the main log."""
+        self._show_service_logs = not self._show_service_logs
+        state = "visíveis" if self._show_service_logs else "ocultos"
+        self._append_markup(f"[#A6A38E]Logs de API/Front {state}[/]")
+
+    def action_sync_catalog(self) -> None:
+        """Synchronize `catalog_reference` from official Savegnago sitemaps."""
+        if self._collecting:
+            return
+        if not self.database_path.exists():
+            self._append_markup(
+                "[#FF9E9E]Banco não inicializado.[/] Pressione i ou rode a coleta primeiro."
+            )
+            return
+        supermarkets = self._selected_supermarkets()
+        if supermarkets is not None and "savegnago" not in supermarkets:
+            self._append_markup(
+                "[#F2C46B]Sinc. Catálogo via sitemap disponível apenas para Savegnago.[/]"
+            )
+            return
+        self._enter_busy_state("sincronizando catálogo savegnago…")
+        self._append_markup("[#9BE8B4]Sincronizando catálogo Savegnago via sitemap…[/]")
+        self._run_sync_catalog_worker()
+
+    @work(thread=True, exclusive=True)
+    def _run_sync_catalog_worker(self) -> None:
+        """Execute `sync_savegnago_catalog` in a background thread and log results."""
+        try:
+            with get_connection(self.database_path) as conn:
+                init_db(conn)
+                report = asyncio.run(
+                    sync_savegnago_catalog(
+                        conn,
+                        self._settings,
+                        on_progress=lambda cur, tot, msg: self.call_from_thread(
+                            self._update_progress,
+                            cur,
+                            tot,
+                            f"sinc. catálogo ({cur}/{tot})…",
+                        ),
+                        should_stop=self._stop_event.is_set,
+                    )
+                )
+        except Exception as exc:  # noqa: BLE001
+            self.call_from_thread(
+                self._append_markup,
+                f"[#FF9E9E]Erro ao sincronizar catálogo:[/] {escape(str(exc))}",
+            )
+            self.call_from_thread(self._finish_pipeline_worker)
+            return
+
+        summary = (
+            f"[#9BE8B4]Catálogo sincronizado:[/] "
+            f"sitemap={report.sitemap_urls_loaded}, "
+            f"casados={report.sitemap_matched}, "
+            f"buscados={report.pdp_fetched}, "
+            f"referencia={report.reference_upserted}, "
+            f"atualizados={report.products_updated}"
+        )
+        self.call_from_thread(self._append_markup, summary)
+        self.call_from_thread(self._finish_pipeline_worker)
+
     def action_enrich(self) -> None:
         """Enrich active products missing EAN or image_url for the selected supermarket."""
         if self._collecting:
@@ -466,9 +593,7 @@ class OfertasTui(App[None]):
             return
         supermarkets = self._selected_supermarkets()
         scope = supermarkets[0] if supermarkets else "todos"
-        self._collecting = True
-        self._stop_event.clear()
-        self._set_button_state(collecting=True)
+        self._enter_busy_state(f"enriquecendo {scope}…")
         self._append_markup(f"[#9BE8B4]Enriquecendo produtos ativos ({escape(scope)})…[/]")
         self._run_enrich_worker(supermarkets)
 
@@ -518,9 +643,7 @@ class OfertasTui(App[None]):
             return
         supermarkets = self._selected_supermarkets()
         scope = supermarkets[0] if supermarkets else "todos"
-        self._collecting = True
-        self._stop_event.clear()
-        self._set_button_state(collecting=True)
+        self._enter_busy_state(f"padronizando {scope}…")
         self._append_markup(f"[#9BE8B4]Padronizando produtos ativos ({escape(scope)})…[/]")
         self._run_standardize_worker(supermarkets)
 
@@ -557,10 +680,148 @@ class OfertasTui(App[None]):
         self.call_from_thread(self._append_markup, summary)
         self.call_from_thread(self._finish_pipeline_worker)
 
+    def action_pipeline(self) -> None:
+        """Run collect, catalog sync, enrich, and standardize in sequence."""
+        if self._collecting:
+            return
+        slug = self._current_id()
+        if slug == MISSING_SLUG:
+            return
+        collect_slugs = (
+            _physical_slugs() if slug == ALL_SLUG else [_to_physical_slug(slug)]
+        )
+        supermarkets = self._selected_supermarkets()
+        scope = supermarkets[0] if supermarkets else "todos"
+        self._active_slugs = set(collect_slugs)
+        self._enter_busy_state(f"pipeline {scope}…")
+        self._append_markup(
+            f"[bold #F8ED43]▶ Pipeline completo iniciado ({escape(scope)})[/]"
+        )
+        self._run_pipeline_worker(collect_slugs, supermarkets)
+
+    @work(thread=True, exclusive=True)
+    def _run_pipeline_worker(
+        self,
+        collect_slugs: list[str],
+        supermarkets: list[str] | None,
+    ) -> None:
+        """Execute collect -> sync-catalog -> enrich -> standardize sequentially."""
+        for index, slug in enumerate(collect_slugs, start=1):
+            if self._stop_event.is_set():
+                break
+            self.call_from_thread(
+                self._update_progress,
+                index,
+                max(1, len(collect_slugs)),
+                f"pipeline: coletando {slug}…",
+            )
+            self.call_from_thread(
+                self._append_markup, f"[bold #F8ED43]▶ Coletando {escape(slug)}[/]"
+            )
+            try:
+                result = self._runner.run(
+                    slug,
+                    lambda line: self.call_from_thread(self._append_line, line),
+                )
+            except Exception as exc:  # noqa: BLE001
+                result = CollectionResult(
+                    slug=slug, status="failed", exit_code=1, error=str(exc)
+                )
+            self.call_from_thread(self._append_markup, self._result_markup(result))
+
+        if not self._stop_event.is_set() and (
+            supermarkets is None or "savegnago" in supermarkets
+        ):
+            self.call_from_thread(
+                self._append_markup, "[#9BE8B4]▶ Sincronizando catálogo Savegnago…[/]"
+            )
+            try:
+                with get_connection(self.database_path) as conn:
+                    init_db(conn)
+                    sync_report = asyncio.run(
+                        sync_savegnago_catalog(
+                            conn,
+                            self._settings,
+                            on_progress=lambda cur, tot, _msg: self.call_from_thread(
+                                self._update_progress,
+                                cur,
+                                tot,
+                                f"pipeline: catálogo ({cur}/{tot})…",
+                            ),
+                            should_stop=self._stop_event.is_set,
+                        )
+                    )
+                self.call_from_thread(
+                    self._append_markup,
+                    f"[#9BE8B4]Catálogo:[/] casados={sync_report.sitemap_matched}, "
+                    f"atualizados={sync_report.products_updated}",
+                )
+            except Exception as exc:  # noqa: BLE001
+                self.call_from_thread(
+                    self._append_markup,
+                    f"[#FF9E9E]Erro no catálogo:[/] {escape(str(exc))}",
+                )
+
+        if not self._stop_event.is_set():
+            self.call_from_thread(
+                self._append_markup, "[#9BE8B4]▶ Enriquecendo produtos ativos…[/]"
+            )
+            try:
+                with get_connection(self.database_path) as conn:
+                    init_db(conn)
+                    enrich_report = enrich_active_products(
+                        conn,
+                        self._settings,
+                        supermarkets=supermarkets,
+                        on_progress=lambda msg: self.call_from_thread(
+                            self._append_markup, f"[#A6A38E]{escape(msg)}[/]"
+                        ),
+                        should_stop=self._stop_event.is_set,
+                    )
+                self.call_from_thread(
+                    self._append_markup,
+                    f"[#9BE8B4]Enriquecimento:[/] ean_local={enrich_report.eans_added_local}, "
+                    f"ean_off={enrich_report.eans_added_remote}, "
+                    f"imagens={enrich_report.images_added}",
+                )
+            except Exception as exc:  # noqa: BLE001
+                self.call_from_thread(
+                    self._append_markup,
+                    f"[#FF9E9E]Erro ao enriquecer:[/] {escape(str(exc))}",
+                )
+
+        if not self._stop_event.is_set():
+            self.call_from_thread(
+                self._append_markup, "[#9BE8B4]▶ Padronizando produtos ativos…[/]"
+            )
+            try:
+                with get_connection(self.database_path) as conn:
+                    init_db(conn)
+                    std_report = standardize_active_products(
+                        conn,
+                        self._settings,
+                        supermarkets=supermarkets,
+                        on_progress=lambda msg: self.call_from_thread(
+                            self._append_markup, f"[#A6A38E]{escape(msg)}[/]"
+                        ),
+                        should_stop=self._stop_event.is_set,
+                    )
+                self.call_from_thread(
+                    self._append_markup,
+                    f"[#9BE8B4]Padronização:[/] produtos={std_report.products_total}, "
+                    f"llm={std_report.llm_normalized}, det={std_report.deterministic_normalized}",
+                )
+            except Exception as exc:  # noqa: BLE001
+                self.call_from_thread(
+                    self._append_markup,
+                    f"[#FF9E9E]Erro ao padronizar:[/] {escape(str(exc))}",
+                )
+
+        self.call_from_thread(self._finish_pipeline_worker)
+
     def _finish_pipeline_worker(self) -> None:
         """Restore TUI idle state and refresh summary after enrichment or standardization."""
-        self._collecting = False
-        self._set_button_state(collecting=False)
+        self._exit_busy_state()
         self._reload_options(self._current_id())
 
     def action_quit(self) -> None:
@@ -576,12 +837,8 @@ class OfertasTui(App[None]):
         if not slugs:
             self._append_markup("[#F2C46B]Nenhum supermercado registrado[/]")
             return
-        self._collecting = True
         self._active_slugs = set(slugs)
-        menu = self.query_one(CollectionMenu)
-        menu.disabled = True
-        self._set_button_state(collecting=True)
-        self.sub_title = f"coletando {', '.join(slugs)}…"
+        self._enter_busy_state(f"coletando {', '.join(slugs)}…")
         self._append_markup(
             f"[bold #F8ED43]▶ Coleta iniciada:[/] [#E5E2DA]{escape(', '.join(slugs))}[/]"
         )
@@ -632,13 +889,7 @@ class OfertasTui(App[None]):
 
     def _finish_collection(self, results: list[CollectionResult]) -> None:
         """Restore the interface and reload data after all collections finish."""
-        self._collecting = False
-        self._active_slugs.clear()
-        menu = self.query_one(CollectionMenu)
-        menu.disabled = False
-        menu.focus()
-        self._set_button_state(collecting=False)
-        self.sub_title = ""
+        self._exit_busy_state()
 
         failures = [result for result in results if result.status != "success"]
         if failures:
