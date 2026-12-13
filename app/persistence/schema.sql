@@ -175,3 +175,55 @@ CREATE INDEX IF NOT EXISTS idx_scrape_extractions_cache
 
 CREATE INDEX IF NOT EXISTS idx_scrape_extractions_run
     ON scrape_extractions (scrape_run_id);
+
+CREATE TABLE IF NOT EXISTS product_normalizations (
+    product_id INTEGER PRIMARY KEY,
+    source_hash TEXT NOT NULL,
+    canonical_item TEXT NOT NULL,
+    canonical_label TEXT NOT NULL,
+    canonical_brand TEXT,
+    canonical_variant TEXT,
+    canonical_category TEXT,
+    base_unit TEXT CHECK (base_unit IN ('kg', 'l', 'un')),
+    base_quantity REAL CHECK (base_quantity IS NULL OR base_quantity > 0),
+    confidence REAL NOT NULL DEFAULT 1.0 CHECK (confidence >= 0 AND confidence <= 1),
+    model_name TEXT,
+    prompt_version TEXT,
+    normalized_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+    FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_product_normalizations_item
+    ON product_normalizations (canonical_item, base_unit);
+
+CREATE INDEX IF NOT EXISTS idx_product_normalizations_brand_item
+    ON product_normalizations (canonical_brand, canonical_item, base_unit);
+
+CREATE TABLE IF NOT EXISTS comparison_groups (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    group_key TEXT NOT NULL UNIQUE,
+    match_level TEXT NOT NULL CHECK (match_level IN ('exact', 'same_brand', 'equivalent')),
+    match_source TEXT NOT NULL CHECK (match_source IN ('ean', 'canonical')),
+    display_name TEXT NOT NULL,
+    canonical_item TEXT,
+    canonical_brand TEXT,
+    canonical_category TEXT,
+    base_unit TEXT CHECK (base_unit IN ('kg', 'l', 'un')),
+    match_score REAL NOT NULL DEFAULT 1.0 CHECK (match_score >= 0 AND match_score <= 1),
+    updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_comparison_groups_level
+    ON comparison_groups (match_level);
+
+CREATE TABLE IF NOT EXISTS comparison_group_members (
+    group_id INTEGER NOT NULL,
+    product_id INTEGER NOT NULL,
+    member_score REAL NOT NULL DEFAULT 1.0 CHECK (member_score >= 0 AND member_score <= 1),
+    PRIMARY KEY (group_id, product_id),
+    FOREIGN KEY (group_id) REFERENCES comparison_groups(id) ON DELETE CASCADE,
+    FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_comparison_group_members_product
+    ON comparison_group_members (product_id);
