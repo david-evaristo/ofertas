@@ -2,6 +2,7 @@
 
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -56,12 +57,15 @@ class Settings(BaseSettings):
     flyer_max_band_width_px: int = Field(default=2600, ge=800, le=6000)
     flyer_bands_per_page: int = Field(default=3, ge=1, le=10)
     flyer_overlap_ratio: float = Field(default=0.15, ge=0.0, lt=0.5)
+    flyer_image_format: Literal["jpeg", "png"] = "jpeg"
+    flyer_jpeg_quality: int = Field(default=85, ge=1, le=100)
     flyer_llm_provider: str = "gemini"
     flyer_llm_model: str = "gemini-2.5-flash"
     flyer_llm_api_key: str | None = None
     flyer_llm_max_concurrency: int = Field(default=3, ge=1, le=20)
     flyer_llm_timeout_seconds: float = Field(default=45.0, gt=0.0)
     flyer_llm_max_retries: int = Field(default=3, ge=0, le=10)
+    flyer_llm_thinking_level: Literal["minimal", "low", "medium", "high"] | None = "minimal"
     flyer_confidence_threshold: float = Field(default=0.70, ge=0.0, le=1.0)
 
     supertonin_base_url: str = "https://www.supertonin.com.br"

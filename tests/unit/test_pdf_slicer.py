@@ -48,8 +48,8 @@ def test_diagnose_pdf_reports_pages_and_chars(tmp_path: Path) -> None:
     assert file_diag.total_chars > 0
 
 
-def test_slice_pdf_to_bands_produces_overlapping_png_bands() -> None:
-    """Slice each page into the configured number of PNG bands with overlap."""
+def test_slice_pdf_to_bands_produces_overlapping_jpeg_bands_by_default() -> None:
+    """Slice each page into the configured number of JPEG bands with overlap by default."""
     pdf_bytes = _make_synthetic_pdf(page_count=2)
     bands = slice_pdf_to_bands(
         pdf_bytes,
@@ -68,14 +68,29 @@ def test_slice_pdf_to_bands_produces_overlapping_png_bands() -> None:
         (2, 2),
     ]
     for band in bands:
-        assert band.mime_type == "image/png"
-        assert band.image_bytes.startswith(b"\x89PNG")
+        assert band.mime_type == "image/jpeg"
+        assert band.image_bytes.startswith(b"\xff\xd8\xff")
         assert band.width == 595
         assert band.height > 280
 
     # Middle band has overlap on both top and bottom, so it is taller than edge bands.
     assert bands[1].height > bands[0].height
     assert bands[1].height > bands[2].height
+
+
+def test_slice_pdf_to_bands_supports_png_format() -> None:
+    """Support explicit PNG output when requested."""
+    pdf_bytes = _make_synthetic_pdf(page_count=1)
+    bands = slice_pdf_to_bands(
+        pdf_bytes,
+        dpi=72,
+        bands_per_page=1,
+        image_format="png",
+    )
+
+    assert len(bands) == 1
+    assert bands[0].mime_type == "image/png"
+    assert bands[0].image_bytes.startswith(b"\x89PNG")
 
 
 def test_slice_pdf_validates_inputs_and_corrupt_bytes() -> None:
@@ -88,6 +103,12 @@ def test_slice_pdf_validates_inputs_and_corrupt_bytes() -> None:
         slice_pdf_to_bands(b"%PDF-1.4", overlap_ratio=0.6)
     with pytest.raises(ValueError):
         slice_pdf_to_bands(b"%PDF-1.4", max_width_px=0)
+    with pytest.raises(ValueError):
+        slice_pdf_to_bands(b"%PDF-1.4", image_format="webp")  # type: ignore[arg-type]
+    with pytest.raises(ValueError):
+        slice_pdf_to_bands(b"%PDF-1.4", jpeg_quality=0)
+    with pytest.raises(ValueError):
+        slice_pdf_to_bands(b"%PDF-1.4", jpeg_quality=101)
     with pytest.raises(ParserError):
         diagnose_pdf(b"not a pdf")
 

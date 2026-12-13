@@ -91,6 +91,7 @@ class JauServeFlyerCollector(SupermarketCollector):
             max_concurrency=self.settings.flyer_llm_max_concurrency,
             timeout_seconds=self.settings.flyer_llm_timeout_seconds,
             max_retries=self.settings.flyer_llm_max_retries,
+            thinking_level=self.settings.flyer_llm_thinking_level,
         )
 
     async def _load_robots(self, client: httpx.AsyncClient) -> RobotsPolicy:
@@ -201,6 +202,9 @@ class JauServeFlyerCollector(SupermarketCollector):
                     dpi=self.settings.flyer_dpi,
                     bands_per_page=self.settings.flyer_bands_per_page,
                     overlap_ratio=self.settings.flyer_overlap_ratio,
+                    max_width_px=self.settings.flyer_max_band_width_px,
+                    image_format=self.settings.flyer_image_format,
+                    jpeg_quality=self.settings.flyer_jpeg_quality,
                 )
                 # Invoke the vision model (Gemini) only for uncached or failed bands;
                 # previously succeeded bands are reused from `scrape_extractions`.
