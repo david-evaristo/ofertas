@@ -2,6 +2,7 @@
 
 import os
 import sqlite3
+from dataclasses import dataclass
 from pathlib import Path
 from typing import ClassVar
 
@@ -11,12 +12,14 @@ from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
 from textual.css.query import NoMatches
-from textual.widgets import Button, Footer, Header
+from textual.screen import ModalScreen
+from textual.widgets import Button, Checkbox, Footer, Header, Static
 from textual.widgets.option_list import Option
 
 from app.collectors.registry import registered_slugs
 from app.config import Settings, get_settings
 from app.persistence.database import connect, get_connection, init_db
+from app.services.matching import MatchLevel, rebuild_comparisons
 from app.services.supermarket_overview import (
     SupermarketOverview,
     global_overview,
@@ -29,6 +32,77 @@ from app.tui.widgets import CollectionLog, CollectionMenu, SummaryPanel
 
 ALL_SLUG = "__all__"
 MISSING_SLUG = "__missing__"
+
+
+@dataclass(frozen=True)
+class MatchOptions:
+    """Selected enrichment and comparison options from the TUI modal."""
+
+    enrich_ean: bool = True
+    use_llm: bool = True
+    levels: tuple[MatchLevel, ...] = ("exact", "same_brand", "equivalent")
+    supermarkets: tuple[str, ...] = ()
+
+
+class MatchOptionsModal(ModalScreen[MatchOptions | None]):
+    """Modal dialog allowing the user to pick which enrichment steps to run."""
+
+    BINDINGS: ClassVar[list[Binding]] = [
+        Binding("escape", "cancel", "Cancelar"),
+    ]
+
+    def __init__(self, supermarket_slugs: list[str]) -> None:
+        """Initialize the modal with available supermarket slugs."""
+        super().__init__()
+        self._supermarket_slugs = supermarket_slugs
+
+    def compose(self) -> ComposeResult:
+        """Render enrichment checkboxes and action buttons."""
+        with Vertical(id="match-dialog"):
+            yield Static("Opções de enriquecimento e comparação", id="match-dialog-title")
+            yield Checkbox("Preencher EANs faltantes (catálogo online)", True, id="opt-ean")
+            yield Checkbox("Usar Gemini (normalização semântica)", True, id="opt-llm")
+            yield Checkbox("Grupos: Produto exato", True, id="opt-exact")
+            yield Checkbox("Grupos: Mesma marca (por kg/L)", True, id="opt-same-brand")
+            yield Checkbox("Grupos: Equivalentes (outras marcas)", True, id="opt-equivalent")
+            if self._supermarket_slugs:
+                yield Static("Supermercados:", id="match-dialog-markets-label")
+                for slug in self._supermarket_slugs:
+                    yield Checkbox(slug, True, id=f"opt-market-{slug}")
+            with Horizontal(id="match-dialog-buttons"):
+                yield Button("Executar", id="run-match", variant="success")
+                yield Button("Cancelar", id="cancel-match", variant="error")
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        """Return selected options or dismiss with None."""
+        if event.button.id == "cancel-match":
+            self.dismiss(None)
+            return
+        if event.button.id == "run-match":
+            levels: list[MatchLevel] = []
+            if self.query_one("#opt-exact", Checkbox).value:
+                levels.append("exact")
+            if self.query_one("#opt-same-brand", Checkbox).value:
+                levels.append("same_brand")
+            if self.query_one("#opt-equivalent", Checkbox).value:
+                levels.append("equivalent")
+            selected_markets = tuple(
+                slug
+                for slug in self._supermarket_slugs
+                if self.query_one(f"#opt-market-{slug}", Checkbox).value
+            )
+            self.dismiss(
+                MatchOptions(
+                    enrich_ean=self.query_one("#opt-ean", Checkbox).value,
+                    use_llm=self.query_one("#opt-llm", Checkbox).value,
+                    levels=tuple(levels),
+                    supermarkets=selected_markets,
+                )
+            )
+
+    def action_cancel(self) -> None:
+        """Close the modal without running comparisons."""
+        self.dismiss(None)
 
 
 class OfertasTui(App[None]):
@@ -46,6 +120,7 @@ class OfertasTui(App[None]):
         Binding("i", "init_db", "Init DB", show=False),
         Binding("b", "toggle_api", "API"),
         Binding("f", "toggle_front", "Front"),
+        Binding("m", "match", "Comparar"),
         Binding("q", "quit", "Sair"),
     ]
 
@@ -88,6 +163,7 @@ class OfertasTui(App[None]):
             with Horizontal(classes="action-row"):
                 yield Button("Iniciar API", id="toggle-api", variant="success")
                 yield Button("Iniciar Front", id="toggle-front", variant="success")
+                yield Button("Gerar comparações", id="match", variant="primary")
         yield Footer()
 
     def on_mount(self) -> None:
@@ -143,11 +219,14 @@ class OfertasTui(App[None]):
             self.action_toggle_api()
         elif event.button.id == "toggle-front":
             self.action_toggle_front()
+        elif event.button.id == "match":
+            self.action_match()
 
     def _set_button_state(self, *, collecting: bool) -> None:
         """Enable collect buttons while idle and cancel only while collecting."""
         self.query_one("#collect", Button).disabled = collecting
         self.query_one("#collect-all", Button).disabled = collecting
+        self.query_one("#match", Button).disabled = collecting
         self.query_one("#cancel", Button).disabled = not collecting
 
     # --- Servers and E2E ----------------------------------------------------
@@ -422,6 +501,81 @@ class OfertasTui(App[None]):
             self._append_markup(f"[#FF9E9E]Falha ao inicializar o banco:[/] {escape(str(exc))}")
             return
         self._append_markup(f"[#9BE8B4]Banco inicializado em[/] {escape(str(self.database_path))}")
+        self._reload_options(self._current_id())
+
+    def action_match(self) -> None:
+        """Open the enrichment and comparison options modal."""
+        if self._collecting:
+            return
+        if not self.database_path.exists():
+            self._append_markup(
+                "[#FF9E9E]Banco não inicializado.[/] Pressione i ou rode a coleta primeiro."
+            )
+            return
+        slugs: list[str] = []
+        try:
+            with get_connection(self.database_path) as conn:
+                rows = conn.execute("SELECT slug FROM supermarkets ORDER BY slug ASC").fetchall()
+                slugs = [str(row["slug"]) for row in rows]
+        except sqlite3.Error:
+            slugs = []
+        self.push_screen(MatchOptionsModal(slugs), self._on_match_options_selected)
+
+    def _on_match_options_selected(self, options: MatchOptions | None) -> None:
+        """Start the matching worker with the options chosen in the modal."""
+        if options is None or self._collecting:
+            return
+        if not options.enrich_ean and not options.levels:
+            self._append_markup("[#F2C46B]Nenhuma opção selecionada.[/]")
+            return
+        self._collecting = True
+        self._set_button_state(collecting=True)
+        self._append_markup("[#9BE8B4]Gerando grupos de comparação…[/]")
+        self._run_match_worker(options)
+
+    @work(thread=True, exclusive=True)
+    def _run_match_worker(self, options: MatchOptions) -> None:
+        """Execute `rebuild_comparisons` in a background thread and log results."""
+        build_groups = bool(options.levels)
+        try:
+            with get_connection(self.database_path) as conn:
+                init_db(conn)
+                report = rebuild_comparisons(
+                    conn,
+                    self._settings,
+                    use_llm=options.use_llm,
+                    enrich_ean=options.enrich_ean,
+                    normalize=build_groups,
+                    build_groups=build_groups,
+                    levels=options.levels if build_groups else None,
+                    supermarkets=options.supermarkets or None,
+                )
+        except Exception as exc:  # noqa: BLE001
+            self.call_from_thread(
+                self._append_markup,
+                f"[#FF9E9E]Erro ao gerar comparações:[/] {escape(str(exc))}",
+            )
+            self.call_from_thread(self._finish_match_worker)
+            return
+
+        summary = (
+            f"[#9BE8B4]Comparação concluída:[/] "
+            f"produtos={report.products_total}, "
+            f"eans={report.eans_backfilled}, "
+            f"cache={report.cache_hits}, "
+            f"llm={report.llm_normalized}, "
+            f"det={report.deterministic_normalized}, "
+            f"exatos={report.exact_groups}, "
+            f"mesma_marca={report.same_brand_groups}, "
+            f"equivalentes={report.equivalent_groups}"
+        )
+        self.call_from_thread(self._append_markup, summary)
+        self.call_from_thread(self._finish_match_worker)
+
+    def _finish_match_worker(self) -> None:
+        """Restore TUI idle state and refresh summary after matching."""
+        self._collecting = False
+        self._set_button_state(collecting=False)
         self._reload_options(self._current_id())
 
     def action_quit(self) -> None:

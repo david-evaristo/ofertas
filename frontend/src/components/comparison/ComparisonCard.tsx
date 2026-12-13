@@ -23,6 +23,20 @@ export function ComparisonCard({ comparison }: ComparisonCardProps) {
   const hasMatches = comparison.supermarket_count > 1;
   const savingsPct = parseDecimal(comparison.savings_pct);
   const hasImage = Boolean(comparison.image_url) && !imageFailed;
+  const unitSuffix = comparison.comparison_unit ? `/${comparison.comparison_unit}` : "";
+  const matchLevel = comparison.match_level ?? "exact";
+
+  const matchBadge = comparison.ean ? (
+    <Badge variant="numeric">EAN {comparison.ean}</Badge>
+  ) : matchLevel === "exact" ? (
+    <Badge variant="numeric">Produto exato</Badge>
+  ) : matchLevel === "same_brand" ? (
+    <Badge variant="status">
+      Mesma marca{comparison.comparison_unit ? ` · por ${comparison.comparison_unit}` : ""}
+    </Badge>
+  ) : (
+    <Badge variant="dot">Equivalente · marcas diferentes</Badge>
+  );
 
   useEffect(() => {
     setImageFailed(false);
@@ -60,11 +74,7 @@ export function ComparisonCard({ comparison }: ComparisonCardProps) {
             <Badge variant="success">
               {comparison.supermarket_count} supermercados
             </Badge>
-            {comparison.ean ? (
-              <Badge variant="numeric">EAN {comparison.ean}</Badge>
-            ) : (
-              <Badge variant="dot">Sem EAN</Badge>
-            )}
+            {matchBadge}
             {comparison.category ? (
               <Badge variant="status">{comparison.category.name}</Badge>
             ) : null}
@@ -92,10 +102,12 @@ export function ComparisonCard({ comparison }: ComparisonCardProps) {
               Faixa de preço:{" "}
               <span className="font-mono-tabular font-bold text-on-surface">
                 {formatCurrencyBrl(comparison.min_price)}
+                {unitSuffix}
               </span>{" "}
               a{" "}
               <span className="font-mono-tabular font-bold text-on-surface">
                 {formatCurrencyBrl(comparison.max_price)}
+                {unitSuffix}
               </span>
             </span>
           </div>
@@ -107,6 +119,7 @@ export function ComparisonCard({ comparison }: ComparisonCardProps) {
               </span>
               <span className="font-mono-tabular text-lg font-bold text-success">
                 {formatCurrencyBrl(comparison.savings_amount)}
+                {unitSuffix}
               </span>
               {savingsPct !== null && savingsPct > 0 ? (
                 <span className="font-mono-tabular text-sm font-bold text-success">

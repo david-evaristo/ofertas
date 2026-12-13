@@ -32,6 +32,8 @@ export function ComparisonListItem({ comparison }: ComparisonListItemProps) {
   const savingsPct = parseDecimal(comparison.savings_pct);
   const hasImage = Boolean(comparison.image_url) && !imageFailed;
   const brandUnit = [comparison.brand, comparison.unit].filter(Boolean).join(" · ");
+  const unitSuffix = comparison.comparison_unit ? `/${comparison.comparison_unit}` : "";
+  const matchLevel = comparison.match_level ?? "exact";
 
   return (
     <article
@@ -85,8 +87,14 @@ export function ComparisonListItem({ comparison }: ComparisonListItemProps) {
               <div className="mt-1.5 hidden flex-wrap items-center gap-1.5 sm:flex">
                 {comparison.ean ? (
                   <Badge variant="numeric">EAN {comparison.ean}</Badge>
+                ) : matchLevel === "exact" ? (
+                  <Badge variant="numeric">Produto exato</Badge>
+                ) : matchLevel === "same_brand" ? (
+                  <Badge variant="status">
+                    Mesma marca{comparison.comparison_unit ? ` · ${comparison.comparison_unit}` : ""}
+                  </Badge>
                 ) : (
-                  <Badge variant="dot">Sem EAN</Badge>
+                  <Badge variant="dot">Equivalente</Badge>
                 )}
                 {comparison.category ? (
                   <Badge variant="status">{comparison.category.name}</Badge>
@@ -102,6 +110,7 @@ export function ComparisonListItem({ comparison }: ComparisonListItemProps) {
               </p>
               <p className="font-mono-tabular text-sm font-bold text-success">
                 {formatCurrencyBrl(comparison.savings_amount)}
+                {unitSuffix}
               </p>
               {savingsPct !== null && savingsPct > 0 ? (
                 <p className="font-mono-tabular text-[11px] font-bold text-success">
@@ -149,8 +158,18 @@ export function ComparisonListItem({ comparison }: ComparisonListItemProps) {
                       isBest ? "text-success" : "text-on-surface"
                     }`}
                   >
-                    {formatCurrencyBrl(offer.current_price)}
+                    {formatCurrencyBrl(offer.effective_price ?? offer.current_price)}
                   </Link>
+                  {offer.unit_price && offer.base_unit ? (
+                    <span className="font-mono-tabular text-[11px] text-on-surface-variant">
+                      ({formatCurrencyBrl(offer.unit_price)}/{offer.base_unit})
+                    </span>
+                  ) : null}
+                  {offer.price_is_club ? (
+                    <span className="text-[10px] font-bold text-primary uppercase">
+                      Clube
+                    </span>
+                  ) : null}
                   {discountLabel ? (
                     <span className="font-mono-tabular rounded-[4px] bg-primary-container px-1 py-0.5 text-[10px] font-bold text-on-primary-container">
                       {discountLabel}
@@ -172,6 +191,7 @@ export function ComparisonListItem({ comparison }: ComparisonListItemProps) {
                 <div className="flex items-baseline gap-1">
                   <span className="font-mono-tabular text-base font-bold text-success">
                     {formatCurrencyBrl(comparison.savings_amount)}
+                    {unitSuffix}
                   </span>
                   {savingsPct !== null && savingsPct > 0 ? (
                     <span className="font-mono-tabular text-xs font-bold text-success">
@@ -195,10 +215,12 @@ export function ComparisonListItem({ comparison }: ComparisonListItemProps) {
             Faixa:{" "}
             <span className="font-mono-tabular font-bold text-on-surface">
               {formatCurrencyBrl(comparison.min_price)}
+              {unitSuffix}
             </span>{" "}
             –{" "}
             <span className="font-mono-tabular font-bold text-on-surface">
               {formatCurrencyBrl(comparison.max_price)}
+              {unitSuffix}
             </span>
           </span>
 

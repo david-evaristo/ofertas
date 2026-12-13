@@ -109,11 +109,28 @@ describe("comparison queryParams utilities", () => {
       category: "bebidas",
       supermarkets: ["savegnago", "jau-serve"],
       minSupermarkets: 3,
+      matchLevel: "all",
+      priceMode: "best",
+      channel: "",
       sort: "min_price_asc",
       offset: 20,
       limit: 40,
     });
     expect(hasActiveComparisonFilters(state)).toBe(true);
+  });
+
+  it("parses match_level, price_mode, and channel filters", () => {
+    const state = parseComparisonFilters(
+      new URLSearchParams(
+        "match_level=same_brand&price_mode=regular&channel=physical",
+      ),
+    );
+    expect(state.matchLevel).toBe("same_brand");
+    expect(state.priceMode).toBe("regular");
+    expect(state.channel).toBe("physical");
+    expect(serializeComparisonFilters(state).toString()).toBe(
+      "match_level=same_brand&price_mode=regular&channel=physical",
+    );
   });
 
   it("falls back to supported values for invalid comparison parameters", () => {

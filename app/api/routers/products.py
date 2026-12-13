@@ -9,10 +9,12 @@ from app.api.deps import PaginationDep, ProductRepositoryDep
 from app.domain.schemas import (
     OfferChannel,
     PaginatedResponse,
+    PriceMode,
     ProductComparisonOut,
     ProductDetailOut,
     ProductOut,
 )
+from app.persistence.repositories import MatchLevelFilter
 
 router = APIRouter(tags=["products"])
 
@@ -60,6 +62,18 @@ def compare_products(
     min_supermarkets: Annotated[
         int, Query(ge=1, description="Minimum number of distinct supermarkets.")
     ] = 2,
+    match_level: Annotated[
+        MatchLevelFilter,
+        Query(description="Comparison match level: exact, same_brand, equivalent, or all."),
+    ] = "all",
+    price_mode: Annotated[
+        PriceMode,
+        Query(description="Pricing mode: best (includes club prices) or regular (non-club only)."),
+    ] = "best",
+    channel: Annotated[
+        OfferChannel | None,
+        Query(description="Optional offer channel filter: online or physical."),
+    ] = None,
     sort: Annotated[
         Literal["savings_pct_desc", "savings_desc", "min_price_asc"],
         Query(
@@ -69,12 +83,15 @@ def compare_products(
         ),
     ] = "savings_pct_desc",
 ) -> PaginatedResponse[ProductComparisonOut]:
-    """Compare active prices for EAN-matched products across supermarkets."""
+    """Compare active prices for matched products across supermarkets."""
     return repository.list_product_comparisons(
         q=q,
         category=category,
         supermarkets=supermarket,
         min_supermarkets=min_supermarkets,
+        match_level=match_level,
+        price_mode=price_mode,
+        channel=channel,
         sort=sort,
         limit=page.limit,
         offset=page.offset,
@@ -105,9 +122,26 @@ def get_product(
 def compare_product(
     product_id: int,
     repository: ProductRepositoryDep,
+    match_level: Annotated[
+        MatchLevelFilter,
+        Query(description="Comparison match level: exact, same_brand, equivalent, or all."),
+    ] = "all",
+    price_mode: Annotated[
+        PriceMode,
+        Query(description="Pricing mode: best (includes club prices) or regular (non-club only)."),
+    ] = "best",
+    channel: Annotated[
+        OfferChannel | None,
+        Query(description="Optional offer channel filter: online or physical."),
+    ] = None,
 ) -> ProductComparisonOut:
     """Compare one product's active price against equivalents in other supermarkets."""
-    comparison = repository.compare_product(product_id)
+    comparison = repository.compare_product(
+        product_id,
+        match_level=match_level,
+        price_mode=price_mode,
+        channel=channel,
+    )
     if comparison is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

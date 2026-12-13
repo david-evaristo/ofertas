@@ -411,3 +411,104 @@ def test_filter_offers_and_products_by_channel_and_expose_club_fields(
     assert phys_products.status_code == 200
     assert phys_products.json()["total"] == 1
     assert phys_products.json()["items"][0]["active_offer"]["channel"] == "physical"
+
+
+def test_compare_products_supports_match_levels_price_mode_and_unit_price(
+    client: TestClient, db_path: Path
+) -> None:
+    """Compare materialized groups with unit_price, club vs regular price_mode, and levels."""
+    from app.config import Settings
+    from app.services.matching import rebuild_comparisons
+
+    with get_connection(db_path) as conn:
+        sav_id = SupermarketRepository(conn).upsert(
+            slug="savegnago",
+            name="Savegnago",
+            website="https://www.savegnago.com.br",
+            city="Sao Carlos",
+        )
+        tonin_id = SupermarketRepository(conn).upsert(
+            slug="supertonin",
+            name="Super Tonin",
+            website="https://www.supertonin.com.br",
+            city="Sao Carlos",
+        )
+        products = ProductRepository(conn)
+        products.upsert_offer(
+            build_offer(
+                name="Lava Roupas em Po Omo 720g",
+                external_id="sav-omo",
+                brand="Omo",
+                category_name="Limpeza",
+                category_slug="limpeza",
+                current_price="16.99",
+                previous_price=None,
+                supermarket_slug="savegnago",
+                store_region_key="store-1",
+            ).model_copy(
+                update={
+                    "unit": "720g",
+                    "store_region_key": None,
+                    "channel": "physical",
+                    "club_price": Decimal("13.99"),
+                    "club_type": "save_ganhe",
+                }
+            ),
+            supermarket_id=sav_id,
+            store_id=None,
+            store_id_resolved=True,
+        )
+        products.upsert_offer(
+            build_offer(
+                name="Lava Roupas em Po Omo Caixa 1,4 kg",
+                external_id="tonin-omo",
+                brand="Omo",
+                category_name="Limpeza",
+                category_slug="limpeza",
+                current_price="18.99",
+                previous_price=None,
+                supermarket_slug="supertonin",
+                store_region_key="store-1",
+            ).model_copy(
+                update={
+                    "unit": "1,4kg",
+                    "store_region_key": None,
+                    "channel": "physical",
+                    "club_type": "meu_tonin",
+                    "requires_membership": True,
+                }
+            ),
+            supermarket_id=tonin_id,
+            store_id=None,
+            store_id_resolved=True,
+        )
+        rebuild_comparisons(
+            conn,
+            Settings(database_path=db_path, matching_min_confidence=0.60),
+            use_llm=False,
+        )
+
+    # Best mode includes requires_membership=True and club_price, comparing by R$/kg
+    best_resp = client.get(
+        "/products/compare",
+        params={"match_level": "same_brand", "price_mode": "best", "channel": "physical"},
+    )
+    assert best_resp.status_code == 200
+    body = best_resp.json()
+    assert body["total"] == 1
+    group = body["items"][0]
+    assert group["match_level"] == "same_brand"
+    assert group["comparison_unit"] == "kg"
+    assert group["best_supermarket_slug"] == "supertonin"
+    assert Decimal(str(group["min_price"])) == Decimal("13.56")
+    assert Decimal(str(group["max_price"])) == Decimal("19.43")
+    assert group["offers"][0]["price_is_club"] is True
+    assert Decimal(str(group["offers"][1]["effective_price"])) == Decimal("13.99")
+
+    # Regular mode excludes requires_membership=True, leaving < 2 supermarkets
+    regular_resp = client.get(
+        "/products/compare",
+        params={"match_level": "same_brand", "price_mode": "regular"},
+    )
+    assert regular_resp.status_code == 200
+    assert regular_resp.json()["total"] == 0

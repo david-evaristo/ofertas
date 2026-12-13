@@ -92,10 +92,19 @@ export function ComparisonPage() {
           supermarket:
             filters.supermarkets.length > 0 ? filters.supermarkets : undefined,
           min_supermarkets: filters.minSupermarkets,
+          match_level: filters.matchLevel,
+          price_mode: filters.priceMode,
+          channel: filters.channel || undefined,
         },
         signal,
       ),
-    [supermarketKey, filters.minSupermarkets],
+    [
+      supermarketKey,
+      filters.minSupermarkets,
+      filters.matchLevel,
+      filters.priceMode,
+      filters.channel,
+    ],
   );
 
   const supermarketsState = useAsyncData(
@@ -112,6 +121,9 @@ export function ComparisonPage() {
           supermarket:
             filters.supermarkets.length > 0 ? filters.supermarkets : undefined,
           min_supermarkets: filters.minSupermarkets,
+          match_level: filters.matchLevel,
+          price_mode: filters.priceMode,
+          channel: filters.channel || undefined,
           sort: filters.sort,
           limit: filters.limit,
           offset: filters.offset,
@@ -123,6 +135,9 @@ export function ComparisonPage() {
       filters.category,
       supermarketKey,
       filters.minSupermarkets,
+      filters.matchLevel,
+      filters.priceMode,
+      filters.channel,
       filters.sort,
       filters.limit,
       filters.offset,

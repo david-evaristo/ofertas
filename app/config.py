@@ -71,6 +71,11 @@ class Settings(BaseSettings):
     flyer_llm_thinking_level: Literal["minimal", "low", "medium", "high"] | None = "minimal"
     flyer_confidence_threshold: float = Field(default=0.70, ge=0.0, le=1.0)
 
+    matching_llm_model: str = "gemini-2.5-flash"
+    matching_batch_size: int = Field(default=50, ge=1, le=200)
+    matching_min_confidence: float = Field(default=0.75, ge=0.0, le=1.0)
+    matching_prompt_version: str = "match-v1"
+
     supertonin_base_url: str = "https://www.supertonin.com.br"
     supertonin_offers_path: str = "/ofertas"
     supertonin_api_base_url: str = "https://services.vipcommerce.com.br"

@@ -19,10 +19,15 @@ export interface ComparisonOfferRowProps {
  */
 export function ComparisonOfferRow({ offer, isBest }: ComparisonOfferRowProps) {
   const discountLabel = formatDiscountPct(offer.discount_pct);
+  const displayedPrice = offer.effective_price ?? offer.current_price;
   const previousPrice = parseDecimal(offer.previous_price);
-  const currentPrice = parseDecimal(offer.current_price);
+  const currentPrice = parseDecimal(displayedPrice);
   const showPreviousPrice =
     previousPrice !== null && currentPrice !== null && previousPrice > currentPrice;
+  const unitPriceLabel =
+    offer.unit_price && offer.base_unit
+      ? `${formatCurrencyBrl(offer.unit_price)}/${offer.base_unit}`
+      : null;
 
   return (
     <li
@@ -39,10 +44,16 @@ export function ComparisonOfferRow({ offer, isBest }: ComparisonOfferRowProps) {
               {offer.supermarket_name}
             </Badge>
             {isBest ? <Badge variant="dot">Menor preço</Badge> : null}
+            {offer.price_is_club ? <Badge variant="status">Clube</Badge> : null}
             {discountLabel ? (
               <Badge variant="discount">{discountLabel}</Badge>
             ) : null}
           </div>
+
+          <p className="text-xs font-medium text-on-surface">
+            {offer.product_name}
+            {offer.unit ? ` · ${offer.unit}` : ""}
+          </p>
 
           <p className="text-xs text-on-surface-variant">
             Coletado em {formatTimestampSp(offer.collected_at)}
@@ -59,7 +70,7 @@ export function ComparisonOfferRow({ offer, isBest }: ComparisonOfferRowProps) {
                 isBest ? "text-success" : "text-on-surface"
               }`}
             >
-              {formatCurrencyBrl(offer.current_price)}
+              {formatCurrencyBrl(displayedPrice)}
             </span>
             {showPreviousPrice ? (
               <span className="font-mono-tabular text-xs text-on-surface-variant line-through">
@@ -67,6 +78,11 @@ export function ComparisonOfferRow({ offer, isBest }: ComparisonOfferRowProps) {
               </span>
             ) : null}
           </div>
+          {unitPriceLabel ? (
+            <p className="font-mono-tabular text-xs font-bold text-on-surface-variant">
+              {unitPriceLabel}
+            </p>
+          ) : null}
         </div>
       </div>
 

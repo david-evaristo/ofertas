@@ -26,24 +26,40 @@ class CatalogMetadata:
     dedup_key: str
     ean: str | None
     image_url: str | None
+    supermarket_id: int | None = None
 
 
 def load_online_catalog_metadata(
     conn: sqlite3.Connection,
-    supermarket_id: int,
+    supermarket_id: int | None = None,
+    *,
+    include_all_supermarkets: bool = False,
 ) -> list[CatalogMetadata]:
     """Load `ean` and `image_url` metadata from online-channel supermarket products."""
-    rows = conn.execute(
-        """
-        SELECT DISTINCT p.name, p.brand, p.dedup_key, p.ean, p.image_url
-        FROM products p
-        JOIN offers o ON o.product_id = p.id
-        WHERE p.supermarket_id = ?
-          AND o.channel = 'online'
-          AND (p.ean IS NOT NULL OR p.image_url IS NOT NULL)
-        """,
-        (supermarket_id,),
-    ).fetchall()
+    if include_all_supermarkets or supermarket_id is None:
+        rows = conn.execute(
+            """
+            SELECT DISTINCT p.supermarket_id, p.name, p.brand, p.dedup_key, p.ean, p.image_url
+            FROM products p
+            JOIN offers o ON o.product_id = p.id
+            WHERE o.channel = 'online'
+              AND (p.ean IS NOT NULL OR p.image_url IS NOT NULL)
+            ORDER BY CASE WHEN p.supermarket_id = ? THEN 0 ELSE 1 END, p.id ASC
+            """,
+            (supermarket_id if supermarket_id is not None else -1,),
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            """
+            SELECT DISTINCT p.supermarket_id, p.name, p.brand, p.dedup_key, p.ean, p.image_url
+            FROM products p
+            JOIN offers o ON o.product_id = p.id
+            WHERE p.supermarket_id = ?
+              AND o.channel = 'online'
+              AND (p.ean IS NOT NULL OR p.image_url IS NOT NULL)
+            """,
+            (supermarket_id,),
+        ).fetchall()
     return [
         CatalogMetadata(
             name=row["name"],
@@ -51,6 +67,7 @@ def load_online_catalog_metadata(
             dedup_key=row["dedup_key"],
             ean=row["ean"],
             image_url=row["image_url"],
+            supermarket_id=row["supermarket_id"],
         )
         for row in rows
     ]
@@ -143,10 +160,11 @@ def enrich_offers_from_online_catalog(
     if not catalog:
         return list(offers)
 
-    by_dedup_key: dict[str, CatalogMetadata] = {entry.dedup_key: entry for entry in catalog}
+    by_dedup_key: dict[str, CatalogMetadata] = {}
     by_norm_name: dict[str, list[CatalogMetadata]] = {}
     indexed_catalog: list[tuple[CatalogMetadata, str | None, set[str]]] = []
     for entry in catalog:
+        by_dedup_key.setdefault(entry.dedup_key, entry)
         norm_name = _normalize_key_part(entry.name)
         if norm_name:
             by_norm_name.setdefault(norm_name, []).append(entry)
@@ -179,3 +197,85 @@ def enrich_offers_from_online_catalog(
         enriched.append(offer.model_copy(update=updates) if updates else offer)
 
     return enriched
+
+
+def enrich_missing_eans_in_db(
+    conn: sqlite3.Connection,
+    *,
+    supermarket_slugs: Sequence[str] | None = None,
+) -> int:
+    """Backfill missing `products.ean` from known EAN-bearing products across supermarkets."""
+    known_rows = conn.execute(
+        """
+        SELECT DISTINCT p.supermarket_id, p.name, p.brand, p.dedup_key, p.ean, p.image_url
+        FROM products p
+        WHERE p.ean IS NOT NULL
+        ORDER BY p.id ASC
+        """
+    ).fetchall()
+    if not known_rows:
+        return 0
+
+    catalog = [
+        CatalogMetadata(
+            name=row["name"],
+            brand=row["brand"],
+            dedup_key=row["dedup_key"],
+            ean=row["ean"],
+            image_url=row["image_url"],
+            supermarket_id=row["supermarket_id"],
+        )
+        for row in known_rows
+    ]
+    by_dedup_key: dict[str, CatalogMetadata] = {}
+    by_norm_name: dict[str, list[CatalogMetadata]] = {}
+    indexed_catalog: list[tuple[CatalogMetadata, str | None, set[str]]] = []
+    for entry in catalog:
+        by_dedup_key.setdefault(entry.dedup_key, entry)
+        norm_name = _normalize_key_part(entry.name)
+        if norm_name:
+            by_norm_name.setdefault(norm_name, []).append(entry)
+        cand_tokens = _significant_tokens(entry.name)
+        if entry.brand:
+            cand_tokens = cand_tokens | _significant_tokens(entry.brand)
+        indexed_catalog.append((entry, _extract_measure(entry.name), cand_tokens))
+
+    clean_slugs = [slug.strip() for slug in (supermarket_slugs or ()) if slug and slug.strip()]
+    slug_filter = ""
+    params: list[object] = []
+    if clean_slugs:
+        placeholders = ", ".join("?" for _ in clean_slugs)
+        slug_filter = f"AND s.slug IN ({placeholders})"
+        params.extend(clean_slugs)
+
+    missing_rows = conn.execute(
+        f"""
+        SELECT p.id, s.slug AS supermarket_slug, p.name, p.brand, p.unit
+        FROM products p
+        JOIN supermarkets s ON s.id = p.supermarket_id
+        WHERE p.ean IS NULL
+          {slug_filter}
+        """,
+        params,
+    ).fetchall()
+
+    updated = 0
+    for row in missing_rows:
+        probe = RawOffer(
+            supermarket_slug=row["supermarket_slug"],
+            name=row["name"],
+            brand=row["brand"],
+            unit=row["unit"],
+            raw_current_price="1.00",
+            source_url="https://internal.local/enrich",
+        )
+        match = _find_unique_match(
+            probe,
+            by_dedup_key=by_dedup_key,
+            by_norm_name=by_norm_name,
+            indexed_catalog=indexed_catalog,
+        )
+        if match is not None and match.ean:
+            conn.execute("UPDATE products SET ean = ? WHERE id = ?", (match.ean, row["id"]))
+            updated += 1
+    return updated

@@ -32,6 +32,9 @@ def test_init_db_creates_expected_tables() -> None:
         "price_history",
         "scrape_runs",
         "scrape_extractions",
+        "product_normalizations",
+        "comparison_groups",
+        "comparison_group_members",
     }
     conn.close()
 

@@ -412,3 +412,24 @@ async def test_on_mount_reconnects_running_service_and_can_stop_it(
             assert not (state_dir / "api.json").exists()
     finally:
         starter.stop(grace=1.0)
+
+
+async def test_tui_match_button_runs_comparison_builder(
+    tui_app_factory: Callable[[FakeRunner], OfertasTui],
+) -> None:
+    """Open match options modal, run comparison builder, and log summary."""
+    runner = FakeRunner()
+    app = tui_app_factory(runner)
+
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        await pilot.press("i")
+        await pilot.pause()
+        await pilot.click("#match")
+        await pilot.pause()
+        await pilot.click("#opt-equivalent")
+        await pilot.click("#run-match")
+        await _settle(pilot, lambda: not app._collecting)
+
+        log_text = "\n".join(str(line) for line in app.query_one(CollectionLog).lines)
+        assert "Comparação concluída:" in log_text

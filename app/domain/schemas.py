@@ -245,7 +245,10 @@ class ProductDetailOut(ProductOut):
     price_history: list[PriceHistoryOut] = Field(default_factory=list)
 
 
-ComparisonMatchType = Literal["ean"]
+ComparisonMatchType = Literal["ean", "canonical"]
+ComparisonMatchLevel = Literal["exact", "same_brand", "equivalent"]
+PriceMode = Literal["best", "regular"]
+BaseUnit = Literal["kg", "l", "un"]
 
 
 class ComparisonOfferOut(BaseModel):
@@ -258,6 +261,8 @@ class ComparisonOfferOut(BaseModel):
     supermarket_name: str
     product_id: int
     product_name: str
+    brand: str | None = None
+    unit: str = "un"
     store_id: int | None = None
     channel: OfferChannel = "online"
     campaign_key: str | None = None
@@ -267,6 +272,11 @@ class ComparisonOfferOut(BaseModel):
     club_price: Decimal | None = None
     club_type: str | None = None
     requires_membership: bool = False
+    effective_price: Decimal | None = None
+    price_is_club: bool = False
+    base_unit: BaseUnit | None = None
+    base_quantity: Decimal | None = None
+    unit_price: Decimal | None = None
     limit_per_customer: str | None = None
     discount_pct: Decimal | None = None
     valid_from: datetime | None = None
@@ -283,6 +293,10 @@ class ProductComparisonOut(BaseModel):
 
     ean: str | None = None
     match_type: ComparisonMatchType = "ean"
+    match_level: ComparisonMatchLevel = "exact"
+    match_score: float = 1.0
+    price_mode: PriceMode = "best"
+    comparison_unit: BaseUnit | None = None
     name: str
     brand: str | None = None
     unit: str
