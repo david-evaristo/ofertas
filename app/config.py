@@ -75,6 +75,10 @@ class Settings(BaseSettings):
     )
     supertonin_max_pages: int = Field(default=100, ge=1, le=500)
     supertonin_page_size: int = Field(default=100, ge=1, le=100)
+    supertonin_flyers_base_url: str = "https://www.luiztonin.com.br"
+    supertonin_flyers_store_id: str = "10"
+    supertonin_sao_carlos_store_numbers: str = "12"
+    supertonin_flyers_enabled_campaigns: str = ""
 
     @property
     def supertonin_cd_ids(self) -> list[str]:
@@ -87,6 +91,30 @@ class Settings(BaseSettings):
                 seen.add(cd_id)
                 cd_ids.append(cd_id)
         return cd_ids
+
+    @property
+    def supertonin_store_numbers(self) -> list[str]:
+        """Return configured Sao Carlos Super Tonin store numbers without duplicates."""
+        numbers: list[str] = []
+        seen: set[str] = set()
+        for part in self.supertonin_sao_carlos_store_numbers.split(","):
+            number = part.strip()
+            if number and number not in seen:
+                seen.add(number)
+                numbers.append(number)
+        return numbers
+
+    @property
+    def supertonin_enabled_campaigns(self) -> list[str]:
+        """Return enabled Super Tonin flyer campaign keys/titles, or empty list for all."""
+        campaigns: list[str] = []
+        seen: set[str] = set()
+        for part in self.supertonin_flyers_enabled_campaigns.split(","):
+            campaign = part.strip()
+            if campaign and campaign not in seen:
+                seen.add(campaign)
+                campaigns.append(campaign)
+        return campaigns
 
     @property
     def jauserve_postcodes(self) -> list[str]:

@@ -296,3 +296,67 @@ def test_merge_propagates_campaign_only_stores_and_item_fields() -> None:
     assert merged[0].campaign_only_stores == ("29", "35")
     assert merged[0].item.min_quantity == 8
     assert merged[0].item.item_valid_until == "2026-12-12"
+
+
+def test_gemini_extractor_appends_extra_instructions() -> None:
+    """Append `extra_instructions` without mutating the default prompt version."""
+    from app.processing.flyer_extractor import PROMPT_VERSION, GeminiFlyerExtractor
+
+    default_extractor = GeminiFlyerExtractor(api_key=None)
+    assert default_extractor.prompt_version == PROMPT_VERSION
+
+    custom_extractor = GeminiFlyerExtractor(
+        api_key=None,
+        prompt_version="supertonin-v1",
+        extra_instructions="Treat Meu Tonin blue badges as club_type='meu_tonin'.",
+    )
+    assert custom_extractor.prompt_version == "supertonin-v1"
+    assert "Treat Meu Tonin blue badges" in custom_extractor._prompt
+    assert "non-club price" in custom_extractor._prompt
+
+
+def test_merge_validates_combos_and_propagates_online_only() -> None:
+    """Flag invalid combo prices and propagate `is_online_only` across bands."""
+    merged = merge_band_extractions(
+        [
+            (
+                _band(1, 0),
+                FlyerBandExtraction(
+                    is_online_only=True,
+                    items=[
+                        FlyerItemExtraction(
+                            name="Beats LN 269ml",
+                            regular_price=7.95,
+                            min_quantity=6,
+                            combo_unit_price=5.30,
+                            combo_description="Leve 6 Pague 4",
+                        ),
+                        FlyerItemExtraction(
+                            name="Cerveja Combo Sem Preco Regular",
+                            regular_price=None,
+                            min_quantity=6,
+                            combo_unit_price=4.99,
+                        ),
+                        FlyerItemExtraction(
+                            name="Suco Combo Invalido",
+                            regular_price=5.00,
+                            min_quantity=4,
+                            combo_unit_price=5.50,
+                        ),
+                    ],
+                ),
+            ),
+            (
+                _band(1, 1),
+                FlyerBandExtraction(is_online_only=False, items=[]),
+            ),
+        ]
+    )
+    by_name = {m.item.name: m for m in merged}
+    assert all(m.is_online_only for m in merged)
+    assert by_name["Beats LN 269ml"].needs_review is False
+    assert (
+        by_name["Cerveja Combo Sem Preco Regular"].review_reason
+        == "combo offer missing regular unit price"
+    )
+    assert by_name["Suco Combo Invalido"].review_reason == "combo_unit_price >= regular_price"

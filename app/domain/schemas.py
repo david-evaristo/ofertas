@@ -358,6 +358,8 @@ class FlyerItemExtraction(BaseModel):
     requires_membership: bool = False
     limit_per_customer: str | None = None
     min_quantity: int | None = None
+    combo_unit_price: float | None = None
+    combo_description: str | None = None
     item_valid_until: str | None = None
     only_stores: list[str] = Field(default_factory=list)
     exclude_stores: list[str] = Field(default_factory=list)
@@ -373,5 +375,6 @@ class FlyerBandExtraction(BaseModel):
     pdf_valid_from: str | None = None
     pdf_valid_until: str | None = None
     campaign_only_stores: list[str] = Field(default_factory=list)
+    is_online_only: bool = False
     section_notes: str | None = None
     confidence: float = Field(default=1.0, ge=0.0, le=1.0)
