@@ -105,6 +105,8 @@ def parse_flyer_listing_html(
             continue
         seen_urls.add(pdf_url)
 
+        # Bound the context window to the enclosing card so dates from adjacent
+        # flyer cards do not bleed into the current PDF entry.
         raw_start = max(0, match.start() - 600)
         prev_end = max(
             html_text.rfind("</article>", 0, match.start()),
@@ -260,6 +262,8 @@ def merged_items_to_raw_offers(
         club_price = item.club_price
         if regular_price is None or regular_price <= 0:
             if item.requires_membership and club_price is not None and club_price > 0:
+                # Club-only offers have no non-member price; promote club_price to
+                # current_price and clear club_price to satisfy `club_price < current_price`.
                 raw_current: Decimal | float = Decimal(str(club_price))
                 raw_club: Decimal | float | None = None
             else:
