@@ -137,7 +137,7 @@ def test_merged_items_to_raw_offers_handles_meu_tonin_and_combos() -> None:
     assert len(offers) == 3
     by_name = {offer.name: offer for offer in offers}
 
-    rice = by_name["White Rice 5kg"]
+    rice = by_name["White Rice 5kg Brand A"]
     assert rice.channel == "physical"
     assert rice.store_region_keys == ["store-12"]
     assert rice.store_scope == "all"
@@ -148,13 +148,13 @@ def test_merged_items_to_raw_offers_handles_meu_tonin_and_combos() -> None:
     assert rice.valid_from == datetime(2026, 12, 8, 0, 0, 0, tzinfo=UTC)
     assert rice.valid_until == datetime(2026, 12, 13, 23, 59, 59, tzinfo=UTC)
 
-    oil = by_name["Olive Oil 250ml"]
+    oil = by_name["Olive Oil 250ml Brand B"]
     assert oil.raw_current_price == Decimal("19.99")
     assert oil.raw_club_price == Decimal("16.99")
     assert oil.club_type == "meu_tonin"
     assert oil.requires_membership is False
 
-    drink = by_name["Mixed Drink 269ml"]
+    drink = by_name["Mixed Drink 269ml Brand C"]
     assert drink.raw_current_price == Decimal("7.95")
     assert drink.limit_per_customer == "8 combos per CPF"
     assert drink.description == "Provide CPF at checkout"
