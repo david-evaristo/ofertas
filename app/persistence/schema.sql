@@ -214,3 +214,27 @@ CREATE INDEX IF NOT EXISTS idx_product_normalizations_item
 
 CREATE INDEX IF NOT EXISTS idx_product_normalizations_brand_item
     ON product_normalizations (canonical_brand, canonical_item, base_unit);
+
+CREATE TABLE IF NOT EXISTS catalog_reference (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    supermarket_slug TEXT NOT NULL,
+    external_id TEXT,
+    ean TEXT,
+    name TEXT NOT NULL,
+    brand TEXT,
+    unit TEXT NOT NULL DEFAULT 'un',
+    base_unit TEXT CHECK (base_unit IN ('kg', 'l', 'un')),
+    base_quantity REAL CHECK (base_quantity IS NULL OR base_quantity > 0),
+    image_url TEXT,
+    dedup_key TEXT NOT NULL,
+    source TEXT NOT NULL DEFAULT 'site_extract',
+    imported_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+    UNIQUE (supermarket_slug, dedup_key)
+);
+
+CREATE INDEX IF NOT EXISTS idx_catalog_reference_ean
+    ON catalog_reference (ean)
+    WHERE ean IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_catalog_reference_measure
+    ON catalog_reference (supermarket_slug, base_unit, base_quantity);

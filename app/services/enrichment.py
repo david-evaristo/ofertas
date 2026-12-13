@@ -13,12 +13,13 @@ from typing import Literal, Protocol
 import httpx
 
 from app.config import Settings, get_settings
-from app.domain.schemas import RawOffer
 from app.processing.catalog_enrichment import (
     CatalogMetadata,
     _extract_measure,
-    _find_unique_match,
     _significant_tokens,
+    build_catalog_index,
+    load_online_catalog_metadata,
+    resolve_catalog_match,
 )
 from app.processing.measures import BaseUnit, extract_measure, normalize_measure_pair
 from app.processing.normalizer import _normalize_key_part, normalize_ean
@@ -376,26 +377,40 @@ def _load_active_products_to_enrich(
 
 
 def _load_known_catalog(conn: sqlite3.Connection) -> list[CatalogMetadata]:
-    """Load all products in SQLite that already carry an EAN or image URL."""
+    """Load all products and reference catalog entries carrying an EAN or image URL."""
+    catalog = load_online_catalog_metadata(conn, include_all_supermarkets=True)
+    seen_keys = {(item.supermarket_slug, item.dedup_key) for item in catalog}
     rows = conn.execute(
         """
-        SELECT DISTINCT p.supermarket_id, p.name, p.brand, p.dedup_key, p.ean, p.image_url
+        SELECT DISTINCT p.supermarket_id, s.slug AS supermarket_slug, p.name, p.brand,
+               p.dedup_key, p.ean, p.image_url, p.base_unit, p.base_quantity
         FROM products p
+        JOIN supermarkets s ON s.id = p.supermarket_id
         WHERE p.ean IS NOT NULL OR p.image_url IS NOT NULL
         ORDER BY p.id ASC
         """
     ).fetchall()
-    return [
-        CatalogMetadata(
-            name=str(row["name"]),
-            brand=row["brand"],
-            dedup_key=str(row["dedup_key"]),
-            ean=row["ean"],
-            image_url=row["image_url"],
-            supermarket_id=int(row["supermarket_id"]),
+    for row in rows:
+        key = (str(row["supermarket_slug"]), str(row["dedup_key"]))
+        if key in seen_keys:
+            continue
+        seen_keys.add(key)
+        catalog.append(
+            CatalogMetadata(
+                name=str(row["name"]),
+                brand=row["brand"],
+                dedup_key=str(row["dedup_key"]),
+                ean=row["ean"],
+                image_url=row["image_url"],
+                supermarket_id=int(row["supermarket_id"]),
+                supermarket_slug=str(row["supermarket_slug"]),
+                base_unit=row["base_unit"],
+                base_quantity=(
+                    None if row["base_quantity"] is None else Decimal(str(row["base_quantity"]))
+                ),
+            )
         )
-        for row in rows
-    ]
+    return catalog
 
 
 def _emit_progress(
@@ -442,20 +457,9 @@ def enrich_active_products(
     if not targets:
         return report
 
-    # Stage 1: local catalog cross-supermarket lookup
+    # Stage 1: local catalog + catalog_reference cross-supermarket lookup
     catalog = _load_known_catalog(conn)
-    by_dedup_key: dict[str, CatalogMetadata] = {}
-    by_norm_name: dict[str, list[CatalogMetadata]] = {}
-    indexed_catalog: list[tuple[CatalogMetadata, str | None, set[str]]] = []
-    for entry in catalog:
-        by_dedup_key.setdefault(entry.dedup_key, entry)
-        norm_name = _normalize_key_part(entry.name)
-        if norm_name:
-            by_norm_name.setdefault(norm_name, []).append(entry)
-        cand_tokens = _significant_tokens(entry.name)
-        if entry.brand:
-            cand_tokens = cand_tokens | _significant_tokens(entry.brand)
-        indexed_catalog.append((entry, _extract_measure(entry.name), cand_tokens))
+    catalog_index = build_catalog_index(catalog) if catalog else None
 
     total_targets = len(targets)
     progress_step = max(1, min(25, total_targets))
@@ -464,20 +468,18 @@ def enrich_active_products(
         new_ean = prod.ean
         new_image = prod.image_url
 
-        if catalog:
-            probe = RawOffer(
-                supermarket_slug=prod.supermarket_slug,
+        if catalog_index is not None:
+            match = resolve_catalog_match(
                 name=prod.name,
                 brand=prod.brand,
                 unit=prod.unit,
-                raw_current_price="1.00",
-                source_url="https://internal.local/enrich",
-            )
-            match = _find_unique_match(
-                probe,
-                by_dedup_key=by_dedup_key,
-                by_norm_name=by_norm_name,
-                indexed_catalog=indexed_catalog,
+                base_unit=prod.base_unit,
+                base_quantity=prod.base_quantity,
+                existing_ean=prod.ean,
+                supermarket_id=prod.supermarket_id,
+                supermarket_slug=prod.supermarket_slug,
+                index=catalog_index,
+                allow_representative_image=False,
             )
             if match is not None:
                 if new_ean is None and match.ean:

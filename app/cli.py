@@ -20,6 +20,10 @@ from app.logging_config import (
 )
 from app.persistence.database import get_connection, init_db
 from app.persistence.repositories import ScrapeRunRepository
+from app.services.catalog_migration import (
+    backfill_products_from_reference,
+    import_reference_catalog,
+)
 from app.services.catalog_stats import catalog_counts
 from app.services.enrichment import enrich_active_products
 from app.services.ingestion import run_collection
@@ -227,6 +231,45 @@ def _standardize(args: argparse.Namespace, settings: Settings) -> int:
     return 0
 
 
+def _import_reference(args: argparse.Namespace, settings: Settings) -> int:
+    """Import external catalog metadata into `catalog_reference` and backfill products."""
+    db_path = settings.database_path
+    source_db = Path(args.source_db)
+    dry_run = bool(getattr(args, "dry_run", False))
+    skip_backfill = bool(getattr(args, "skip_backfill", False))
+    allow_rep_img = not bool(getattr(args, "no_representative_image", False))
+
+    with get_connection(db_path) as conn:
+        init_db(conn)
+        import_report = import_reference_catalog(
+            conn,
+            source_db,
+            dry_run=dry_run,
+        )
+        mode = "DRY RUN" if dry_run else "PERSISTED"
+        print(
+            f"Import reference [{mode}]: read={import_report.source_rows_read}, "
+            f"upserted={import_report.reference_upserted}, "
+            f"skipped={import_report.skipped_without_metadata}"
+        )
+        if not skip_backfill:
+            backfill_report = backfill_products_from_reference(
+                conn,
+                supermarkets=getattr(args, "supermarket", None),
+                allow_representative_image=allow_rep_img,
+                dry_run=dry_run,
+            )
+            print(
+                f"Backfill [{mode}]: checked={backfill_report.products_checked}, "
+                f"eans_added={backfill_report.eans_added}, "
+                f"images_added={backfill_report.images_added}, "
+                f"exact_ean={backfill_report.matched_exact_ean}, "
+                f"strict_ean={backfill_report.matched_strict_ean}, "
+                f"rep_image={backfill_report.matched_representative_image}"
+            )
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build the command-line parser with every supported command."""
     parser = argparse.ArgumentParser(
@@ -300,6 +343,37 @@ def build_parser() -> argparse.ArgumentParser:
         help="Preview standardization counts without writing to the database.",
     )
     standardize_parser.set_defaults(handler=_standardize)
+
+    import_ref_parser = subparsers.add_parser(
+        "import-reference",
+        help="Import EAN and image metadata from an external SQLite database.",
+    )
+    import_ref_parser.add_argument(
+        "source_db",
+        help="Path to the source SQLite database (e.g. data/offers-extracao-site.db).",
+    )
+    import_ref_parser.add_argument(
+        "--supermarket",
+        action="append",
+        default=None,
+        help="Restrict backfill to specific supermarket slug(s).",
+    )
+    import_ref_parser.add_argument(
+        "--skip-backfill",
+        action="store_true",
+        help="Only import into catalog_reference without updating products.",
+    )
+    import_ref_parser.add_argument(
+        "--no-representative-image",
+        action="store_true",
+        help="Disable representative image fallback for multi-flavor branded items.",
+    )
+    import_ref_parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Preview import and backfill counts without writing to the database.",
+    )
+    import_ref_parser.set_defaults(handler=_import_reference)
 
     return parser
 

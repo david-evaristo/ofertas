@@ -33,6 +33,7 @@ def test_init_db_creates_expected_tables() -> None:
         "scrape_runs",
         "scrape_extractions",
         "product_normalizations",
+        "catalog_reference",
     }
     conn.close()
 
