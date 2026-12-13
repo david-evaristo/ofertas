@@ -347,3 +347,67 @@ def test_compare_products_endpoints(client: TestClient, db_path: Path) -> None:
 
     missing = client.get("/products/999999/compare")
     assert missing.status_code == 404
+
+
+def test_filter_offers_and_products_by_channel_and_expose_club_fields(
+    client: TestClient, db_path: Path
+) -> None:
+    """Filter `/offers` and `/products` by `channel` and return club/store_scope fields."""
+    seed_catalog(db_path)
+
+    with get_connection(db_path) as conn:
+        jau_id = SupermarketRepository(conn).upsert(
+            slug="jauserve",
+            name="Jau Serve",
+            website="https://jauservesupermercados.com.br",
+            city="Sao Carlos",
+        )
+        products = ProductRepository(conn)
+        physical_offer = build_offer(
+            name="Cafe Jau Physical 500g",
+            external_id="jau-phys-1",
+            brand="Igor",
+            category_name="Mercearia",
+            category_slug="mercearia",
+            current_price="15.90",
+            previous_price="17.90",
+            supermarket_slug="jauserve",
+            store_region_key=REGION_KEY,
+        ).model_copy(
+            update={
+                "store_region_key": None,
+                "channel": "physical",
+                "campaign_key": "weekend-flyer",
+                "store_scope": "all",
+                "club_price": Decimal("13.90"),
+                "club_type": "jauserve_plus",
+                "requires_membership": False,
+                "limit_per_customer": "3 units",
+            }
+        )
+        products.upsert_offer(
+            physical_offer,
+            supermarket_id=jau_id,
+            store_id=None,
+            store_id_resolved=True,
+        )
+
+    phys_offers = client.get("/offers", params={"channel": "physical"})
+    assert phys_offers.status_code == 200
+    assert phys_offers.json()["total"] == 1
+    item = phys_offers.json()["items"][0]
+    assert item["channel"] == "physical"
+    assert item["campaign_key"] == "weekend-flyer"
+    assert item["store_scope"] == "all"
+    assert Decimal(str(item["club_price"])) == Decimal("13.90")
+    assert item["club_type"] == "jauserve_plus"
+    assert item["limit_per_customer"] == "3 units"
+
+    online_offers = client.get("/offers", params={"channel": "online"})
+    assert online_offers.status_code == 200
+    assert online_offers.json()["total"] == 2
+
+    phys_products = client.get("/products", params={"channel": "physical"})
+    assert phys_products.status_code == 200
+    assert phys_products.json()["total"] == 1
+    assert phys_products.json()["items"][0]["active_offer"]["channel"] == "physical"

@@ -7,6 +7,7 @@ from fastapi import APIRouter, HTTPException, Query, status
 
 from app.api.deps import PaginationDep, ProductRepositoryDep
 from app.domain.schemas import (
+    OfferChannel,
     PaginatedResponse,
     ProductComparisonOut,
     ProductDetailOut,
@@ -23,6 +24,9 @@ def list_products(
     q: Annotated[str | None, Query(description="Match product name or brand.")] = None,
     category: Annotated[str | None, Query(description="Category slug.")] = None,
     supermarket: Annotated[str | None, Query(description="Supermarket slug.")] = None,
+    channel: Annotated[
+        OfferChannel | None, Query(description="Offer channel: online or physical.")
+    ] = None,
     min_price: Annotated[Decimal | None, Query(ge=0, description="Minimum price.")] = None,
     max_price: Annotated[Decimal | None, Query(ge=0, description="Maximum price.")] = None,
     only_discounted: Annotated[
@@ -34,6 +38,7 @@ def list_products(
         q=q,
         category=category,
         supermarket=supermarket,
+        channel=channel,
         min_price=min_price,
         max_price=max_price,
         only_discounted=only_discounted,
