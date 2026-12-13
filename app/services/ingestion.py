@@ -60,7 +60,7 @@ def _region_keys(slug: str, settings: Settings) -> list[str | None]:
     if slug == "jauserve":
         postcodes = settings.jauserve_postcodes
         return list(postcodes) if postcodes else [None]
-    if slug == "jauserve-physical":
+    if slug in {"jauserve-physical", "savegnago-physical", "supertonin-physical"}:
         return [None]
     if slug == "supertonin":
         cd_ids = settings.supertonin_cd_ids
@@ -76,13 +76,19 @@ def _ensure_physical_stores(
     *,
     city: str = DEFAULT_CITY,
 ) -> dict[str, int]:
-    """Ensure the physical Sao Carlos stores exist for `jauserve-physical`."""
-    if supermarket_slug != "jauserve":
+    """Ensure the physical Sao Carlos stores exist for a physical flyer collector."""
+    if supermarket_slug == "jauserve":
+        store_numbers = settings.jauserve_store_numbers
+    elif supermarket_slug == "savegnago":
+        store_numbers = settings.savegnago_store_numbers
+    elif supermarket_slug == "supertonin":
+        store_numbers = settings.supertonin_store_numbers
+    else:
         return {}
     name = _display_name(supermarket_slug)
     stores = StoreRepository(conn)
     mapping: dict[str, int] = {}
-    for number in settings.jauserve_store_numbers:
+    for number in store_numbers:
         region_key = f"store-{number}"
         store_id = stores.upsert(
             supermarket_id=supermarket_id,
@@ -369,7 +375,8 @@ async def run_collection(
     collector = collector or get_collector(slug, settings)
     catalog_slug = collector.supermarket_slug
     region_keys = _region_keys(slug, settings)
-    default_channel: OfferChannel = "physical" if slug == "jauserve-physical" else "online"
+    is_physical = slug in {"jauserve-physical", "savegnago-physical", "supertonin-physical"}
+    default_channel: OfferChannel = "physical" if is_physical else "online"
     total_started = monotonic()
 
     logger.info("Starting collection for %s at %s", slug, collector.base_url)
@@ -377,12 +384,12 @@ async def run_collection(
     supermarket_id, stores = ensure_catalog_entry(
         conn,
         catalog_slug,
-        website=collector.base_url,
+        website=collector.catalog_website,
         region_keys=region_keys,
     )
     physical_store_map = (
         _ensure_physical_stores(conn, supermarket_id, catalog_slug, settings)
-        if slug == "jauserve-physical"
+        if is_physical
         else {}
     )
     logger.info(

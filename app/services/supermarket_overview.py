@@ -23,6 +23,8 @@ class SupermarketOverview:
 
 def _display_name(slug: str) -> str:
     """Build a human-readable supermarket name from its slug."""
+    if slug.endswith("-physical"):
+        return f"{_display_name(slug.removesuffix('-physical'))} (Physical)"
     mapped = {"jauserve": "Jau Serve", "supertonin": "Super Tonin"}.get(slug)
     if mapped is not None:
         return mapped
@@ -73,8 +75,10 @@ def _latest_run(conn: sqlite3.Connection, supermarket_id: int) -> ScrapeRunRecor
 
 def _overview_for_slug(conn: sqlite3.Connection, slug: str) -> SupermarketOverview:
     """Build the overview for one registered slug, tolerating an empty catalog."""
+    is_physical = slug.endswith("-physical")
+    lookup_slug = slug.removesuffix("-physical") if is_physical else slug
     supermarket = conn.execute(
-        "SELECT id, name FROM supermarkets WHERE slug = ?", (slug,)
+        "SELECT id, name FROM supermarkets WHERE slug = ?", (lookup_slug,)
     ).fetchone()
     if supermarket is None:
         return SupermarketOverview(
@@ -96,21 +100,25 @@ def _overview_for_slug(conn: sqlite3.Connection, slug: str) -> SupermarketOvervi
         "SELECT COUNT(*) AS total FROM products WHERE supermarket_id = ?",
         (supermarket_id,),
     ).fetchone()["total"]
+    channel_clause = "AND o.channel = 'physical'" if is_physical else ""
     offers = conn.execute(
-        """
+        f"""
         SELECT
             COUNT(*) AS offers,
             COUNT(DISTINCT p.category_id) AS categories
         FROM offers o
         JOIN products p ON p.id = o.product_id
-        WHERE p.supermarket_id = ? AND o.is_active = 1
+        WHERE p.supermarket_id = ? AND o.is_active = 1 {channel_clause}
         """,
         (supermarket_id,),
     ).fetchone()
 
+    display_name = (
+        f"{supermarket['name']} (Physical)" if is_physical else str(supermarket["name"])
+    )
     return SupermarketOverview(
         slug=slug,
-        name=str(supermarket["name"]),
+        name=display_name,
         stores=int(stores),
         categories=int(offers["categories"]),
         products=int(products),
@@ -125,8 +133,8 @@ def primary_supermarket_slugs() -> list[str]:
 
 
 def list_overviews(conn: sqlite3.Connection) -> list[SupermarketOverview]:
-    """Return one overview per primary supermarket collector, in alphabetical order."""
-    return [_overview_for_slug(conn, slug) for slug in primary_supermarket_slugs()]
+    """Return one overview per registered collector, in alphabetical order."""
+    return [_overview_for_slug(conn, slug) for slug in registered_slugs()]
 
 
 def _global_last_run(conn: sqlite3.Connection) -> ScrapeRunRecord | None:

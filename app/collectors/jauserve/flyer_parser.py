@@ -5,7 +5,7 @@ import html
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 from urllib.parse import urljoin, urlparse
@@ -13,6 +13,19 @@ from urllib.parse import urljoin, urlparse
 from app.domain.schemas import RawOffer, StoreScope
 from app.processing.categories import slugify
 from app.processing.flyer_extractor import MergedFlyerItem
+from app.processing.pdf_slicer import cleanup_expired_flyers, save_flyer_pdf
+
+__all__ = [
+    "FlyerListingItem",
+    "cleanup_expired_flyers",
+    "extract_valid_until_from_text",
+    "filter_enabled_campaigns",
+    "merged_items_to_raw_offers",
+    "parse_flyer_listing_html",
+    "parse_iso_datetime",
+    "resolve_sao_carlos_stores",
+    "save_flyer_pdf",
+]
 
 _PDF_LINK_RE = re.compile(
     r"<a\b[^>]*href=[\"']([^\"']+\.pdf(?:\?[^\"']*)?)[\"'][^>]*>(.*?)</a>",
@@ -142,43 +155,6 @@ def parse_flyer_listing_html(
         )
 
     return items
-
-
-def save_flyer_pdf(
-    pdf_bytes: bytes,
-    storage_dir: Path,
-    *,
-    supermarket_slug: str = "jauserve",
-) -> tuple[str, Path, int]:
-    """Compute SHA-256 and persist the original flyer PDF to disk idempotently."""
-    sha256 = hashlib.sha256(pdf_bytes).hexdigest()
-    target_dir = storage_dir / supermarket_slug
-    target_dir.mkdir(parents=True, exist_ok=True)
-    target_path = target_dir / f"{sha256}.pdf"
-    if not target_path.exists():
-        target_path.write_bytes(pdf_bytes)
-    return sha256, target_path, len(pdf_bytes)
-
-
-def cleanup_expired_flyers(
-    storage_dir: Path,
-    retention_days: int,
-    *,
-    supermarket_slug: str = "jauserve",
-    now: datetime | None = None,
-) -> int:
-    """Delete locally stored flyer PDFs older than `retention_days`."""
-    target_dir = storage_dir / supermarket_slug
-    if not target_dir.exists():
-        return 0
-    cutoff = (now or datetime.now(UTC)) - timedelta(days=retention_days)
-    cutoff_ts = cutoff.timestamp()
-    removed = 0
-    for pdf_path in target_dir.glob("*.pdf"):
-        if pdf_path.stat().st_mtime < cutoff_ts:
-            pdf_path.unlink()
-            removed += 1
-    return removed
 
 
 def parse_iso_datetime(date_str: str | None, *, end_of_day: bool = False) -> datetime | None:

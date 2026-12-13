@@ -109,8 +109,11 @@ def test_list_overviews_reports_registered_slugs_with_zeroes(
 
     assert [overview.slug for overview in overviews] == [
         "jauserve",
+        "jauserve-physical",
         "savegnago",
+        "savegnago-physical",
         "supertonin",
+        "supertonin-physical",
     ]
     assert all(isinstance(overview, SupermarketOverview) for overview in overviews)
     assert all(overview.stores == 0 for overview in overviews)

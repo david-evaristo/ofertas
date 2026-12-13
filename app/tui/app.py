@@ -14,13 +14,13 @@ from textual.css.query import NoMatches
 from textual.widgets import Button, Footer, Header
 from textual.widgets.option_list import Option
 
+from app.collectors.registry import registered_slugs
 from app.config import Settings, get_settings
 from app.persistence.database import connect, get_connection, init_db
 from app.services.supermarket_overview import (
     SupermarketOverview,
     global_overview,
     list_overviews,
-    primary_supermarket_slugs,
 )
 from app.tui import services
 from app.tui.formatting import format_result, option_label, parse_json_result, parse_log_line
@@ -392,10 +392,10 @@ class OfertasTui(App[None]):
             self._start_collection([slug])
 
     def action_collect_all(self) -> None:
-        """Collect every primary supermarket in sequence."""
+        """Collect every registered supermarket in sequence."""
         if self._collecting:
             return
-        self._start_collection(primary_supermarket_slugs())
+        self._start_collection(registered_slugs())
 
     def action_refresh(self) -> None:
         """Reload the list and summary without collecting."""

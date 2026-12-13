@@ -88,12 +88,19 @@ class GeminiFlyerExtractor:
         max_retries: int = 3,
         prompt_version: str = PROMPT_VERSION,
         parser_version: str = PARSER_VERSION,
+        prompt: str | None = None,
+        extra_instructions: str | None = None,
     ) -> None:
         """Configure the Gemini client, concurrency semaphore, and retry policy."""
         self.api_key = api_key
         self.model_name = model_name
         self.prompt_version = prompt_version
         self.parser_version = parser_version
+        base_prompt = prompt.strip() if prompt else _EXTRACTION_PROMPT
+        if extra_instructions and extra_instructions.strip():
+            self._prompt = f"{base_prompt}\n\n{extra_instructions.strip()}"
+        else:
+            self._prompt = base_prompt
         self._semaphore = asyncio.Semaphore(max(1, max_concurrency))
         self._timeout_seconds = timeout_seconds
         self._max_retries = max(0, max_retries)
@@ -120,7 +127,7 @@ class GeminiFlyerExtractor:
         from google.genai import types
 
         client = self._get_client()
-        prompt = _EXTRACTION_PROMPT
+        prompt = self._prompt
         if campaign_title:
             prompt = f"{prompt}\nCampaign title: {campaign_title}"
 
@@ -318,6 +325,8 @@ class MergedFlyerItem:
     pdf_valid_until: str | None
     needs_review: bool
     review_reason: str | None
+    campaign_only_stores: tuple[str, ...] = ()
+    is_online_only: bool = False
 
 
 def _round_price(value: float | None) -> Decimal | None:
@@ -381,22 +390,35 @@ def merge_band_extractions(
     # Track distinct regular prices seen per (normalized_name, normalized_unit) across bands.
     prices_by_product: dict[tuple[str, str], set[Decimal | None]] = {}
     deduped: dict[tuple[str, str, Decimal | None], tuple[int, FlyerItemExtraction, list[str]]] = {}
+    campaign_only_stores: list[str] = []
+    is_online_only = any(ext.is_online_only for _, ext in band_results)
 
     for band, extraction in band_results:
+        for store_code in _normalize_store_list(extraction.campaign_only_stores):
+            if store_code not in campaign_only_stores:
+                campaign_only_stores.append(store_code)
         for item in extraction.items:
             norm_name = _normalize_key_part(item.name)
             norm_unit = _normalize_key_part(item.unit or "un") or "un"
             reg_price = _round_price(item.regular_price)
             club_price = _round_price(item.club_price)
+            combo_price = _round_price(item.combo_unit_price)
+            is_combo = item.min_quantity is not None and item.min_quantity > 1
 
             reasons: list[str] = []
             if date_mismatch:
                 _append_reason(reasons, "html_valid_until != pdf_valid_until")
 
             if reg_price is None or reg_price <= Decimal("0"):
-                _append_reason(reasons, "invalid or missing regular price")
-            elif club_price is not None and club_price >= reg_price:
-                _append_reason(reasons, "club_price >= regular_price")
+                if is_combo and combo_price is not None and combo_price > Decimal("0"):
+                    _append_reason(reasons, "combo offer missing regular unit price")
+                else:
+                    _append_reason(reasons, "invalid or missing regular price")
+            else:
+                if club_price is not None and club_price >= reg_price:
+                    _append_reason(reasons, "club_price >= regular_price")
+                if is_combo and combo_price is not None and combo_price >= reg_price:
+                    _append_reason(reasons, "combo_unit_price >= regular_price")
 
             if item.confidence < confidence_threshold:
                 _append_reason(reasons, "low extraction confidence")
@@ -449,6 +471,8 @@ def merge_band_extractions(
                 pdf_valid_until=pdf_valid_until,
                 needs_review=bool(reasons),
                 review_reason="; ".join(reasons) if reasons else None,
+                campaign_only_stores=tuple(campaign_only_stores),
+                is_online_only=is_online_only,
             )
         )
 

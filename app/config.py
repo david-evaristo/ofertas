@@ -36,6 +36,10 @@ class Settings(BaseSettings):
     savegnago_response_timeout_ms: int = Field(default=8_000, ge=1_000)
     savegnago_block_assets: bool = True
     savegnago_visit_showcase: bool = False
+    savegnago_flyers_url: str = "https://www.savegnago.com.br/saocarlos"
+    savegnago_flyer_allowed_hosts: str = "www.savegnago.com.br,imagens.savegnagoonline.com.br"
+    savegnago_sao_carlos_store_numbers: str = "29,33,35"
+    savegnago_flyers_enabled_campaigns: str = ""
 
     jauserve_base_url: str = "https://www.jauserve.com.br"
     jauserve_store_postcodes: str = "13560-190,13560-462"
@@ -49,6 +53,7 @@ class Settings(BaseSettings):
     flyer_storage_dir: Path = Path("data/flyers")
     flyer_retention_days: int = Field(default=30, ge=1)
     flyer_dpi: int = Field(default=180, ge=72, le=600)
+    flyer_max_band_width_px: int = Field(default=2600, ge=800, le=6000)
     flyer_bands_per_page: int = Field(default=3, ge=1, le=10)
     flyer_overlap_ratio: float = Field(default=0.15, ge=0.0, lt=0.5)
     flyer_llm_provider: str = "gemini"
@@ -70,6 +75,10 @@ class Settings(BaseSettings):
     )
     supertonin_max_pages: int = Field(default=100, ge=1, le=500)
     supertonin_page_size: int = Field(default=100, ge=1, le=100)
+    supertonin_flyers_base_url: str = "https://www.luiztonin.com.br"
+    supertonin_flyers_store_id: str = "10"
+    supertonin_sao_carlos_store_numbers: str = "12"
+    supertonin_flyers_enabled_campaigns: str = ""
 
     @property
     def supertonin_cd_ids(self) -> list[str]:
@@ -82,6 +91,30 @@ class Settings(BaseSettings):
                 seen.add(cd_id)
                 cd_ids.append(cd_id)
         return cd_ids
+
+    @property
+    def supertonin_store_numbers(self) -> list[str]:
+        """Return configured Sao Carlos Super Tonin store numbers without duplicates."""
+        numbers: list[str] = []
+        seen: set[str] = set()
+        for part in self.supertonin_sao_carlos_store_numbers.split(","):
+            number = part.strip()
+            if number and number not in seen:
+                seen.add(number)
+                numbers.append(number)
+        return numbers
+
+    @property
+    def supertonin_enabled_campaigns(self) -> list[str]:
+        """Return enabled Super Tonin flyer campaign keys/titles, or empty list for all."""
+        campaigns: list[str] = []
+        seen: set[str] = set()
+        for part in self.supertonin_flyers_enabled_campaigns.split(","):
+            campaign = part.strip()
+            if campaign and campaign not in seen:
+                seen.add(campaign)
+                campaigns.append(campaign)
+        return campaigns
 
     @property
     def jauserve_postcodes(self) -> list[str]:
@@ -118,6 +151,42 @@ class Settings(BaseSettings):
                 seen.add(campaign)
                 campaigns.append(campaign)
         return campaigns
+
+    @property
+    def savegnago_store_numbers(self) -> list[str]:
+        """Return configured Sao Carlos Savegnago store numbers without duplicates."""
+        numbers: list[str] = []
+        seen: set[str] = set()
+        for part in self.savegnago_sao_carlos_store_numbers.split(","):
+            number = part.strip()
+            if number and number not in seen:
+                seen.add(number)
+                numbers.append(number)
+        return numbers
+
+    @property
+    def savegnago_enabled_campaigns(self) -> list[str]:
+        """Return enabled Savegnago flyer campaign keys/titles, or empty list for all."""
+        campaigns: list[str] = []
+        seen: set[str] = set()
+        for part in self.savegnago_flyers_enabled_campaigns.split(","):
+            campaign = part.strip()
+            if campaign and campaign not in seen:
+                seen.add(campaign)
+                campaigns.append(campaign)
+        return campaigns
+
+    @property
+    def savegnago_allowed_hosts(self) -> list[str]:
+        """Return allowed hostnames for Savegnago flyer pages and PDFs."""
+        hosts: list[str] = []
+        seen: set[str] = set()
+        for part in self.savegnago_flyer_allowed_hosts.split(","):
+            host = part.strip().lower()
+            if host and host not in seen:
+                seen.add(host)
+                hosts.append(host)
+        return hosts
 
     api_default_limit: int = Field(default=20, ge=1, le=100)
     api_max_limit: int = Field(default=100, ge=1, le=500)
