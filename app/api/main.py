@@ -6,6 +6,7 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from app.api.deps import DbConnection
 from app.api.routers import categories, offers, products, supermarkets
@@ -58,6 +59,11 @@ def create_app(database_path: Path | str | None = None) -> FastAPI:
     app.include_router(categories.router)
     app.include_router(products.router)
     app.include_router(offers.router)
+    app.mount(
+        "/media",
+        StaticFiles(directory=settings.flyer_media_dir, check_dir=False),
+        name="media",
+    )
     return app
 
 

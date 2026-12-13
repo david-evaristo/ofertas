@@ -62,6 +62,8 @@ class Settings(BaseSettings):
     jauserve_flyers_enabled_campaigns: str = ""
 
     flyer_storage_dir: Path = Path("data/flyers")
+    flyer_media_dir: Path = Path("data/flyers/media")
+    flyer_media_url_prefix: str = "/api/media"
     flyer_retention_days: int = Field(default=30, ge=1)
     flyer_dpi: int = Field(default=180, ge=72, le=600)
     flyer_max_band_width_px: int = Field(default=2600, ge=800, le=6000)
