@@ -24,7 +24,7 @@ _LD_JSON_RE = re.compile(
     r'<script[^>]+type=["\']application/ld\+json["\'][^>]*>(.*?)</script>',
     re.IGNORECASE | re.DOTALL,
 )
-_STATE_ASSIGN_RE = re.compile(r"window\.__STATE__\s*=\s*\{")
+_STATE_ASSIGN_RE = re.compile(r"(?:window\.)?__STATE__\s*=\s*\{")
 _NUMBER_TOKEN_RE = re.compile(r"\d+")
 
 SitemapMatchStatus = Literal["matched", "ambiguous", "not_found"]
