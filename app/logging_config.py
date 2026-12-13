@@ -74,31 +74,53 @@ def cleanup_expired_logs(
     return removed
 
 
+_NOISY_THIRD_PARTY_LOGGERS = (
+    "httpx",
+    "httpx2",
+    "httpcore",
+    "google_genai",
+    "google.genai",
+)
+
+
 def setup_logging(
     level: str = "INFO",
     *,
     stream: TextIO | None = None,
     log_file: Path | None = None,
 ) -> None:
-    """Configure root logging with console and optional file handlers."""
+    """Configure root logging with compact console output and detailed file output."""
     numeric_level = getattr(logging, level.upper(), logging.INFO)
     context_filter = _ContextFilter()
 
+    console_formatter = logging.Formatter(
+        fmt="%(asctime)s | %(levelname)-5s | %(run_context)s%(message)s",
+        datefmt="%H:%M:%S",
+    )
+    file_formatter = logging.Formatter(
+        fmt="%(asctime)s | %(levelname)-8s | %(run_context)s%(name)s | %(message)s",
+        datefmt="%Y-%m-%d %H:%M:%S",
+    )
+
     handlers: list[logging.Handler] = []
     stream_handler = logging.StreamHandler(stream or sys.stdout)
+    stream_handler.setFormatter(console_formatter)
     stream_handler.addFilter(context_filter)
     handlers.append(stream_handler)
 
     if log_file is not None:
         log_file.parent.mkdir(parents=True, exist_ok=True)
         file_handler = logging.FileHandler(log_file, encoding="utf-8")
+        file_handler.setFormatter(file_formatter)
         file_handler.addFilter(context_filter)
         handlers.append(file_handler)
 
     logging.basicConfig(
         level=numeric_level,
-        format="%(asctime)s | %(levelname)-8s | %(run_context)s%(name)s | %(message)s",
-        datefmt="%Y-%m-%d %H:%M:%S",
         handlers=handlers,
         force=True,
     )
+
+    if numeric_level > logging.DEBUG:
+        for noisy_name in _NOISY_THIRD_PARTY_LOGGERS:
+            logging.getLogger(noisy_name).setLevel(logging.WARNING)
