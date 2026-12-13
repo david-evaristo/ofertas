@@ -241,3 +241,28 @@ def test_merge_band_extractions_deduplicates_and_flags_review_rules() -> None:
     assert "low extraction confidence" in (cafe_conflict.review_reason or "")
     assert "unknown store scope" in (cafe_conflict.review_reason or "")
     assert "conflicting prices across overlapping bands" in (cafe_conflict.review_reason or "")
+
+
+def test_merge_ignores_past_year_guess_when_month_day_matches_html() -> None:
+    """Do not flag a date mismatch when a yearless flyer guesses a past year."""
+    merged = merge_band_extractions(
+        [
+            (
+                _band(1, 0),
+                FlyerBandExtraction(
+                    pdf_valid_until="2023-12-13",
+                    items=[FlyerItemExtraction(name="Arroz 5kg", regular_price=18.90)],
+                ),
+            ),
+            (
+                _band(1, 1),
+                FlyerBandExtraction(
+                    pdf_valid_until="2026-12-13",
+                    items=[FlyerItemExtraction(name="Feijao 1kg", regular_price=6.99)],
+                ),
+            ),
+        ],
+        html_valid_until="2026-12-13",
+    )
+    assert all(not item.needs_review for item in merged)
+    assert all(item.pdf_valid_until == "2026-12-13" for item in merged)
