@@ -128,6 +128,9 @@ class GeminiFlyerExtractor:
             last_error: Exception | None = None
             for attempt in range(self._max_retries + 1):
                 try:
+                    # Call the Gemini multimodal model with Structured Output so the
+                    # response conforms directly to `FlyerBandExtraction` (bounded by
+                    # the concurrency semaphore and per-request timeout).
                     response = await asyncio.wait_for(
                         client.aio.models.generate_content(  # type: ignore[attr-defined]
                             model=self.model_name,
