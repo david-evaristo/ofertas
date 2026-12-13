@@ -50,11 +50,11 @@ Exemplos:
 
 ## Branches e commits
 
-- `main` é a branch estável (a antiga `master` deve ser renomeada para `main`).
-- `dev/main` é a branch de integração.
-- Crie a branch de trabalho `dev/<nome-do-plano>` a partir de `dev/main`; os commits de implementação vão nela.
+- `main` é a branch estável (a antiga `master` deve ser renomeada para `main`) e a única mantida no remoto (`origin/main`) por padrão.
+- `dev/main` é a branch de integração **local**.
+- Crie a branch de trabalho **local** `dev/<nome-do-plano>` a partir de `dev/main`; os commits de implementação vão nela.
 - Fluxo obrigatório: commit em `dev/<nome-do-plano>` -> merge em `dev/main` -> merge em `main`.
-- **Nunca faça push (nem abra PR) sem solicitação explícita do usuário.** Preparar commits e merges locais é permitido; publicar não.
+- **Nunca faça push (nem abra PR) sem solicitação explícita do usuário.** Preparar commits e merges locais é permitido; publicar não. Quando o usuário solicitar `push`, envie apenas `main` (`git push origin main`) e nunca crie novas branches remotas sem pedido explícito.
 - Antes de commitar, rode `uv run ruff check .` e `uv run pytest`; não crie commit com testes ou lint quebrados.
 - Use um commit por mudança lógica (ex.: uma fase ou um módulo). Não misture refatoração, feature e correção não relacionadas.
 - Mensagem no padrão Conventional Commits, em inglês e no imperativo, com escopo opcional: `feat: add Savegnago parser`, `fix: correct discount calculation`, `test: cover ingestion idempotency`, `docs: update README`, `chore: add protego`.
