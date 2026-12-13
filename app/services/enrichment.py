@@ -23,6 +23,7 @@ from app.processing.catalog_enrichment import (
 )
 from app.processing.measures import BaseUnit, extract_measure, normalize_measure_pair
 from app.processing.normalizer import _normalize_key_part, normalize_ean
+from app.services.savegnago_catalog_sync import sync_savegnago_catalog
 
 logger = logging.getLogger(__name__)
 
@@ -429,6 +430,7 @@ def enrich_active_products(
     *,
     supermarkets: Sequence[str] | None = None,
     use_openfoodfacts: bool = True,
+    use_sitemap: bool = False,
     retry_not_found: bool = False,
     dry_run: bool = False,
     batch_size: int = 10,
@@ -442,6 +444,23 @@ def enrich_active_products(
     report = EnrichmentReport(dry_run=dry_run)
     started = monotonic()
     scope = ",".join(supermarkets) if supermarkets else "all"
+
+    if use_sitemap and (supermarkets is None or "savegnago" in supermarkets):
+        sync_report = asyncio.run(
+            sync_savegnago_catalog(
+                conn,
+                cfg,
+                dry_run=dry_run,
+                should_stop=should_stop,
+            )
+        )
+        _emit_progress(
+            "Savegnago sitemap sync: "
+            f"matched={sync_report.sitemap_matched}, "
+            f"fetched={sync_report.pdp_fetched}, "
+            f"updated={sync_report.products_updated}",
+            on_progress,
+        )
 
     targets = _load_active_products_to_enrich(
         conn,

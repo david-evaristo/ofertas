@@ -27,6 +27,7 @@ from app.services.catalog_migration import (
 from app.services.catalog_stats import catalog_counts
 from app.services.enrichment import enrich_active_products
 from app.services.ingestion import run_collection
+from app.services.savegnago_catalog_sync import sync_savegnago_catalog
 from app.services.standardization import standardize_active_products
 
 logger = logging.getLogger(__name__)
@@ -191,6 +192,7 @@ def _enrich(args: argparse.Namespace, settings: Settings) -> int:
             settings,
             supermarkets=getattr(args, "supermarket", None),
             use_openfoodfacts=not bool(getattr(args, "local_only", False)),
+            use_sitemap=bool(getattr(args, "use_sitemap", False)),
             retry_not_found=bool(getattr(args, "retry_not_found", False)),
             dry_run=bool(getattr(args, "dry_run", False)),
         )
@@ -270,6 +272,37 @@ def _import_reference(args: argparse.Namespace, settings: Settings) -> int:
     return 0
 
 
+def _sync_catalog(args: argparse.Namespace, settings: Settings) -> int:
+    """Synchronize `catalog_reference` from official sitemaps and backfill products."""
+    slug = str(args.slug).strip().lower()
+    if slug != "savegnago":
+        print(f"Unsupported catalog sync supermarket: {slug} (supported: savegnago)")
+        return 1
+
+    with get_connection(settings.database_path) as conn:
+        init_db(conn)
+        report = asyncio.run(
+            sync_savegnago_catalog(
+                conn,
+                settings,
+                limit=getattr(args, "limit", None),
+                refresh_sitemap=bool(getattr(args, "refresh_sitemap", False)),
+                dry_run=bool(getattr(args, "dry_run", False)),
+            )
+        )
+
+    mode = "DRY RUN" if report.dry_run else "PERSISTED"
+    print(
+        f"Catalog sync [{mode}] ({slug}): sitemap_urls={report.sitemap_urls_loaded}, "
+        f"checked={report.products_checked}, matched={report.sitemap_matched}, "
+        f"ambiguous={report.sitemap_ambiguous}, not_found={report.sitemap_not_found}, "
+        f"already_known={report.already_in_reference}, fetched={report.pdp_fetched}, "
+        f"failed={report.pdp_failed}, reference_upserted={report.reference_upserted}, "
+        f"products_updated={report.products_updated}"
+    )
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build the command-line parser with every supported command."""
     parser = argparse.ArgumentParser(
@@ -310,6 +343,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--local-only",
         action="store_true",
         help="Only cross-reference the local database without calling Open Food Facts.",
+    )
+    enrich_parser.add_argument(
+        "--use-sitemap",
+        action="store_true",
+        help="Sync Savegnago sitemaps/PDPs into catalog_reference before enrichment.",
     )
     enrich_parser.add_argument(
         "--retry-not-found",
@@ -374,6 +412,32 @@ def build_parser() -> argparse.ArgumentParser:
         help="Preview import and backfill counts without writing to the database.",
     )
     import_ref_parser.set_defaults(handler=_import_reference)
+
+    sync_catalog_parser = subparsers.add_parser(
+        "sync-catalog",
+        help="Sync product metadata from official sitemaps into catalog_reference.",
+    )
+    sync_catalog_parser.add_argument(
+        "slug",
+        help="Supermarket slug to synchronize (currently: savegnago).",
+    )
+    sync_catalog_parser.add_argument(
+        "--limit",
+        type=int,
+        default=None,
+        help="Maximum number of PDP pages to fetch in this run.",
+    )
+    sync_catalog_parser.add_argument(
+        "--refresh-sitemap",
+        action="store_true",
+        help="Ignore cached sitemap URLs and fetch them again.",
+    )
+    sync_catalog_parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Match against sitemaps without fetching PDPs or writing to the database.",
+    )
+    sync_catalog_parser.set_defaults(handler=_sync_catalog)
 
     return parser
 

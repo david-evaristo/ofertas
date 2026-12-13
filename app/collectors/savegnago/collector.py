@@ -388,6 +388,11 @@ class SavegnagoCollector(SupermarketCollector):
             )
 
             if page_raw < page_size:
+                if page_number == 1 and page_raw == 0:
+                    logger.warning(
+                        "Listing %s returned 0 products on page 1; route may be empty or retired",
+                        listing_url,
+                    )
                 logger.info(
                     "Page %d of %s returned %d/%d raw products; stopping pagination",
                     page_number,
