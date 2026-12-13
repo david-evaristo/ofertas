@@ -13,6 +13,7 @@ from app.domain.schemas import (
     CategoryOut,
     CategoryWithCountOut,
     ComparisonOfferOut,
+    OfferChannel,
     OfferIn,
     OfferOut,
     OfferSummaryOut,
@@ -20,6 +21,7 @@ from app.domain.schemas import (
     PriceHistoryOut,
     ProductComparisonOut,
     ProductOut,
+    RawExtraction,
     StoreOut,
     SupermarketOut,
 )
@@ -75,11 +77,21 @@ _PRODUCT_SELECT = """
         c.slug AS category_slug,
         o.id AS offer_id,
         o.store_id AS offer_store_id,
+        o.channel AS offer_channel,
+        o.campaign_key AS offer_campaign_key,
+        o.store_scope AS offer_store_scope,
         o.current_price AS offer_current_price,
         o.previous_price AS offer_previous_price,
+        o.club_price AS offer_club_price,
+        o.club_type AS offer_club_type,
+        o.requires_membership AS offer_requires_membership,
+        o.limit_per_customer AS offer_limit_per_customer,
         o.discount_pct AS offer_discount_pct,
         o.valid_from AS offer_valid_from,
         o.valid_until AS offer_valid_until,
+        o.confidence AS offer_confidence,
+        o.needs_review AS offer_needs_review,
+        o.review_reason AS offer_review_reason,
         o.is_active AS offer_is_active,
         o.source_url AS offer_source_url,
         o.collected_at AS offer_collected_at
@@ -136,11 +148,21 @@ _COMPARISON_BEST_OFFER_CTES = """
             c.name AS category_name,
             c.slug AS category_slug,
             o.store_id,
+            o.channel,
+            o.campaign_key,
+            o.store_scope,
             o.current_price,
             o.previous_price,
+            o.club_price,
+            o.club_type,
+            o.requires_membership,
+            o.limit_per_customer,
             o.discount_pct,
             o.valid_from,
             o.valid_until,
+            o.confidence,
+            o.needs_review,
+            o.review_reason,
             o.source_url,
             o.collected_at,
             ROW_NUMBER() OVER (
@@ -166,12 +188,22 @@ _OFFER_SELECT = """
         o.id,
         o.product_id,
         o.store_id,
+        o.channel,
+        o.campaign_key,
+        o.store_scope,
         o.current_price,
         o.previous_price,
+        o.club_price,
+        o.club_type,
+        o.requires_membership,
+        o.limit_per_customer,
         o.discount_pct,
         o.valid_from,
         o.valid_until,
         o.campaign_tags,
+        o.confidence,
+        o.needs_review,
+        o.review_reason,
         o.is_active,
         o.source_url,
         o.collected_at,
@@ -284,17 +316,29 @@ def _product_from_row(row: sqlite3.Row) -> ProductOut:
         active_offer = OfferSummaryOut(
             id=row["offer_id"],
             store_id=row["offer_store_id"],
+            channel=row["offer_channel"],
+            campaign_key=row["offer_campaign_key"],
+            store_scope=row["offer_store_scope"],
             current_price=_decimal(row["offer_current_price"]),
             previous_price=(
                 None
                 if row["offer_previous_price"] is None
                 else _decimal(row["offer_previous_price"])
             ),
+            club_price=(
+                None if row["offer_club_price"] is None else _decimal(row["offer_club_price"])
+            ),
+            club_type=row["offer_club_type"],
+            requires_membership=bool(row["offer_requires_membership"]),
+            limit_per_customer=row["offer_limit_per_customer"],
             discount_pct=(
                 None if row["offer_discount_pct"] is None else _decimal(row["offer_discount_pct"])
             ),
             valid_from=row["offer_valid_from"],
             valid_until=row["offer_valid_until"],
+            confidence=row["offer_confidence"],
+            needs_review=bool(row["offer_needs_review"]),
+            review_reason=row["offer_review_reason"],
             is_active=bool(row["offer_is_active"]),
             source_url=row["offer_source_url"],
             collected_at=row["offer_collected_at"],
@@ -333,15 +377,25 @@ def _offer_from_row(row: sqlite3.Row) -> OfferOut:
         supermarket_slug=row["supermarket_slug"],
         supermarket_name=row["supermarket_name"],
         store_id=row["store_id"],
+        channel=row["channel"],
+        campaign_key=row["campaign_key"],
+        store_scope=row["store_scope"],
         current_price=_decimal(row["current_price"]),
         previous_price=(
             None if row["previous_price"] is None else _decimal(row["previous_price"])
         ),
+        club_price=None if row["club_price"] is None else _decimal(row["club_price"]),
+        club_type=row["club_type"],
+        requires_membership=bool(row["requires_membership"]),
+        limit_per_customer=row["limit_per_customer"],
         discount_pct=(
             None if row["discount_pct"] is None else _decimal(row["discount_pct"])
         ),
         valid_from=row["valid_from"],
         valid_until=row["valid_until"],
+        confidence=row["confidence"],
+        needs_review=bool(row["needs_review"]),
+        review_reason=row["review_reason"],
         is_active=bool(row["is_active"]),
         source_url=row["source_url"],
         collected_at=row["collected_at"],
@@ -357,15 +411,25 @@ def _comparison_offer_from_row(row: sqlite3.Row) -> ComparisonOfferOut:
         product_id=row["product_id"],
         product_name=row["name"],
         store_id=row["store_id"],
+        channel=row["channel"],
+        campaign_key=row["campaign_key"],
+        store_scope=row["store_scope"],
         current_price=_decimal(row["current_price"]),
         previous_price=(
             None if row["previous_price"] is None else _decimal(row["previous_price"])
         ),
+        club_price=None if row["club_price"] is None else _decimal(row["club_price"]),
+        club_type=row["club_type"],
+        requires_membership=bool(row["requires_membership"]),
+        limit_per_customer=row["limit_per_customer"],
         discount_pct=(
             None if row["discount_pct"] is None else _decimal(row["discount_pct"])
         ),
         valid_from=row["valid_from"],
         valid_until=row["valid_until"],
+        confidence=row["confidence"],
+        needs_review=bool(row["needs_review"]),
+        review_reason=row["review_reason"],
         source_url=row["source_url"],
         collected_at=row["collected_at"],
     )
@@ -639,10 +703,11 @@ class ProductRepository:
         supermarket_id: int | None = None,
         store_id: int | None = None,
         store_id_resolved: bool = False,
+        store_ids: Sequence[int] | None = None,
         category_cache: dict[str, int] | None = None,
         product_cache: dict[tuple[str, str], int] | None = None,
     ) -> OfferUpsertResult:
-        """Persist an offer, keeping one active offer per product and store.
+        """Persist an offer, keeping one active offer per product, store, and campaign.
 
         When the offer content changes, the previous active offer is
         deactivated, a new active offer is inserted, and a price history row is
@@ -656,6 +721,16 @@ class ProductRepository:
         if not store_id_resolved:
             store_id = self._resolve_store(supermarket_id, offer.store_region_key)
 
+        resolved_store_ids: list[int] | None = None
+        if store_ids is not None:
+            resolved_store_ids = list(dict.fromkeys(int(sid) for sid in store_ids))
+        elif offer.store_region_keys:
+            resolved_store_ids = []
+            for key in offer.store_region_keys:
+                resolved = self._resolve_store(supermarket_id, key)
+                if resolved is not None and resolved not in resolved_store_ids:
+                    resolved_store_ids.append(resolved)
+
         category_id = self._upsert_category_cached(
             offer.category_name, offer.category_slug, category_cache
         )
@@ -666,7 +741,10 @@ class ProductRepository:
             offer,
             product_cache=product_cache,
         )
-        return self._upsert_offer_row(product_id, store_id, product_created, offer)
+        result = self._upsert_offer_row(product_id, store_id, product_created, offer)
+        if resolved_store_ids is not None:
+            self._sync_offer_stores(result.offer_id, resolved_store_ids)
+        return result
 
     def list_products(
         self,
@@ -674,6 +752,7 @@ class ProductRepository:
         q: str | None = None,
         category: str | None = None,
         supermarket: str | None = None,
+        channel: OfferChannel | None = None,
         min_price: Decimal | float | None = None,
         max_price: Decimal | float | None = None,
         only_discounted: bool = False,
@@ -685,6 +764,7 @@ class ProductRepository:
             q=q,
             category=category,
             supermarket=supermarket,
+            channel=channel,
             min_price=min_price,
             max_price=max_price,
             only_discounted=only_discounted,
@@ -943,22 +1023,27 @@ class ProductRepository:
         supermarket_id: int,
         store_id: int | None,
         seen_product_ids: Collection[int],
+        *,
+        channel: OfferChannel = "online",
+        campaign_key: str | None = None,
     ) -> int:
         """Deactivate active offers absent from a collection run.
 
-        The scope is one supermarket and one store. Passing an empty collection
-        deactivates every active offer in that scope.
+        The scope is one supermarket, store, channel, and optional campaign key.
+        Passing an empty collection deactivates every active offer in that scope.
         """
         base_sql = """
             UPDATE offers
             SET is_active = 0
             WHERE is_active = 1
               AND store_id IS ?
+              AND channel = ?
+              AND campaign_key IS ?
               AND product_id IN (
                   SELECT id FROM products WHERE supermarket_id = ?
               )
         """
-        params: list[object] = [store_id, supermarket_id]
+        params: list[object] = [store_id, channel, campaign_key, supermarket_id]
 
         seen_ids = list(dict.fromkeys(int(pid) for pid in seen_product_ids))
         if not seen_ids:
@@ -986,6 +1071,45 @@ class ProductRepository:
         cursor = self._conn.execute(sql, params)
         self._conn.execute("DELETE FROM seen_products")
         return cursor.rowcount
+
+    def deactivate_expired_offers(
+        self,
+        supermarket_id: int | None = None,
+        *,
+        channel: OfferChannel | None = "physical",
+        now: datetime | None = None,
+    ) -> int:
+        """Deactivate active offers whose `valid_until` timestamp is in the past."""
+        cutoff = _now_iso() if now is None else _isoformat(now)
+        clauses = ["is_active = 1", "valid_until IS NOT NULL", "valid_until < ?"]
+        params: list[object] = [cutoff]
+        if channel is not None:
+            clauses.append("channel = ?")
+            params.append(channel)
+        if supermarket_id is not None:
+            clauses.append("product_id IN (SELECT id FROM products WHERE supermarket_id = ?)")
+            params.append(supermarket_id)
+
+        sql = "UPDATE offers SET is_active = 0 WHERE " + " AND ".join(clauses)
+        cursor = self._conn.execute(sql, params)
+        return cursor.rowcount
+
+    def list_offer_store_ids(self, offer_id: int) -> list[int]:
+        """Return store IDs associated with an offer via `offer_stores`."""
+        rows = self._conn.execute(
+            "SELECT store_id FROM offer_stores WHERE offer_id = ? ORDER BY store_id ASC",
+            (offer_id,),
+        ).fetchall()
+        return [int(row["store_id"]) for row in rows]
+
+    def _sync_offer_stores(self, offer_id: int, store_ids: Sequence[int]) -> None:
+        """Replace `offer_stores` links for the given offer."""
+        self._conn.execute("DELETE FROM offer_stores WHERE offer_id = ?", (offer_id,))
+        if store_ids:
+            self._conn.executemany(
+                "INSERT OR IGNORE INTO offer_stores (offer_id, store_id) VALUES (?, ?)",
+                [(offer_id, int(store_id)) for store_id in store_ids],
+            )
 
     def _resolve_supermarket(self, slug: str) -> int:
         """Return a supermarket id by slug or raise a persistence error."""
@@ -1204,26 +1328,40 @@ class ProductRepository:
         product_created: bool,
         offer: OfferIn,
     ) -> OfferUpsertResult:
-        """Insert, refresh, or replace the active offer for a product and store."""
+        """Insert, refresh, or replace the active offer for a product, store, and campaign."""
         active = self._conn.execute(
             """
             SELECT id, content_hash
             FROM offers
-            WHERE product_id = ? AND store_id IS ? AND is_active = 1
+            WHERE product_id = ?
+              AND store_id IS ?
+              AND channel = ?
+              AND campaign_key IS ?
+              AND is_active = 1
             ORDER BY id DESC
             LIMIT 1
             """,
-            (product_id, store_id),
+            (product_id, store_id, offer.channel, offer.campaign_key),
         ).fetchone()
 
         if active is not None and active["content_hash"] == offer.content_hash:
             self._conn.execute(
                 """
                 UPDATE offers
-                SET collected_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+                SET collected_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now'),
+                    store_scope = ?,
+                    confidence = ?,
+                    needs_review = ?,
+                    review_reason = ?
                 WHERE id = ?
                 """,
-                (active["id"],),
+                (
+                    offer.store_scope,
+                    offer.confidence,
+                    1 if offer.needs_review else 0,
+                    offer.review_reason,
+                    active["id"],
+                ),
             )
             return OfferUpsertResult(
                 product_id=product_id,
@@ -1238,29 +1376,46 @@ class ProductRepository:
                 """
                 UPDATE offers
                 SET is_active = 0
-                WHERE product_id = ? AND store_id IS ? AND is_active = 1
+                WHERE product_id = ?
+                  AND store_id IS ?
+                  AND channel = ?
+                  AND campaign_key IS ?
+                  AND is_active = 1
                 """,
-                (product_id, store_id),
+                (product_id, store_id, offer.channel, offer.campaign_key),
             )
 
         row = self._conn.execute(
             """
             INSERT INTO offers (
-                product_id, store_id, current_price, previous_price, discount_pct,
-                valid_from, valid_until, campaign_tags, is_active, source_url, content_hash
+                product_id, store_id, channel, campaign_key, store_scope,
+                current_price, previous_price, club_price, club_type,
+                requires_membership, limit_per_customer, discount_pct,
+                valid_from, valid_until, campaign_tags, confidence,
+                needs_review, review_reason, is_active, source_url, content_hash
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
             RETURNING id
             """,
             (
                 product_id,
                 store_id,
+                offer.channel,
+                offer.campaign_key,
+                offer.store_scope,
                 float(offer.current_price),
                 None if offer.previous_price is None else float(offer.previous_price),
+                None if offer.club_price is None else float(offer.club_price),
+                offer.club_type,
+                1 if offer.requires_membership else 0,
+                offer.limit_per_customer,
                 None if offer.discount_pct is None else float(offer.discount_pct),
                 _isoformat(offer.valid_from),
                 _isoformat(offer.valid_until),
                 json.dumps(offer.campaign_tags, ensure_ascii=False),
+                offer.confidence,
+                1 if offer.needs_review else 0,
+                offer.review_reason,
                 offer.source_url,
                 offer.content_hash,
             ),
@@ -1293,6 +1448,7 @@ class ProductRepository:
         q: str | None,
         category: str | None,
         supermarket: str | None,
+        channel: OfferChannel | None,
         min_price: Decimal | float | None,
         max_price: Decimal | float | None,
         only_discounted: bool,
@@ -1311,6 +1467,9 @@ class ProductRepository:
         if supermarket:
             clauses.append("s.slug = ?")
             params.append(supermarket)
+        if channel:
+            clauses.append("o.channel = ?")
+            params.append(channel)
         if min_price is not None:
             clauses.append("o.current_price >= ?")
             params.append(float(min_price))
@@ -1337,6 +1496,7 @@ class OfferRepository:
         q: str | None = None,
         category: str | None = None,
         supermarket: str | None = None,
+        channel: OfferChannel | None = None,
         min_price: Decimal | float | None = None,
         max_price: Decimal | float | None = None,
         active: bool = True,
@@ -1358,6 +1518,9 @@ class OfferRepository:
         if supermarket:
             clauses.append("s.slug = ?")
             params.append(supermarket)
+        if channel:
+            clauses.append("o.channel = ?")
+            params.append(channel)
         if min_price is not None:
             clauses.append("o.current_price >= ?")
             params.append(float(min_price))
@@ -1488,3 +1651,120 @@ def _scrape_run_from_row(row: sqlite3.Row) -> ScrapeRunRecord:
         items_updated=row["items_updated"],
         error=row["error"],
     )
+
+
+class ScrapeExtractionRepository:
+    """Persist and query raw extraction payloads and flyer band caches."""
+
+    def __init__(self, conn: sqlite3.Connection) -> None:
+        """Store the SQLite connection used by every operation."""
+        self._conn = conn
+
+    def insert(self, extraction: RawExtraction) -> int:
+        """Insert a raw extraction record and return its id."""
+        if extraction.scrape_run_id is None or extraction.supermarket_id is None:
+            raise PersistenceError("scrape_run_id and supermarket_id are required")
+
+        row = self._conn.execute(
+            """
+            INSERT INTO scrape_extractions (
+                scrape_run_id, supermarket_id, store_id, channel, campaign_key,
+                extraction_type, source_url, file_path, file_size_bytes,
+                page_number, band_index, http_status, payload_sha256,
+                model_name, prompt_version, parser_version, status, error,
+                html_valid_until, pdf_valid_from, pdf_valid_until, raw_payload
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            RETURNING id
+            """,
+            (
+                extraction.scrape_run_id,
+                extraction.supermarket_id,
+                extraction.store_id,
+                extraction.channel,
+                extraction.campaign_key,
+                extraction.extraction_type,
+                extraction.source_url,
+                extraction.file_path,
+                extraction.file_size_bytes,
+                extraction.page_number,
+                extraction.band_index,
+                extraction.http_status,
+                extraction.payload_sha256,
+                extraction.model_name,
+                extraction.prompt_version,
+                extraction.parser_version,
+                extraction.status,
+                extraction.error,
+                extraction.html_valid_until,
+                extraction.pdf_valid_from,
+                extraction.pdf_valid_until,
+                extraction.raw_payload,
+            ),
+        ).fetchone()
+        return int(row["id"])
+
+    def get(self, extraction_id: int) -> RawExtraction | None:
+        """Return one extraction by id, or None when it does not exist."""
+        row = self._conn.execute(
+            "SELECT * FROM scrape_extractions WHERE id = ?",
+            (extraction_id,),
+        ).fetchone()
+        return None if row is None else _extraction_from_row(row)
+
+    def list_by_run(self, scrape_run_id: int) -> list[RawExtraction]:
+        """Return all extractions recorded during a scrape run."""
+        rows = self._conn.execute(
+            """
+            SELECT * FROM scrape_extractions
+            WHERE scrape_run_id = ?
+            ORDER BY id ASC
+            """,
+            (scrape_run_id,),
+        ).fetchall()
+        return [_extraction_from_row(row) for row in rows]
+
+    def get_latest_by_band(
+        self,
+        *,
+        supermarket_id: int,
+        extraction_type: str,
+        payload_sha256: str,
+        model_name: str | None,
+        prompt_version: str | None,
+        parser_version: str | None,
+    ) -> dict[tuple[int, int], RawExtraction]:
+        """Return the latest extraction per `(page_number, band_index)` for a cache key."""
+        rows = self._conn.execute(
+            """
+            SELECT * FROM scrape_extractions
+            WHERE supermarket_id = ?
+              AND extraction_type = ?
+              AND payload_sha256 = ?
+              AND model_name IS ?
+              AND prompt_version IS ?
+              AND parser_version IS ?
+              AND page_number IS NOT NULL
+              AND band_index IS NOT NULL
+            ORDER BY id DESC
+            """,
+            (
+                supermarket_id,
+                extraction_type,
+                payload_sha256,
+                model_name,
+                prompt_version,
+                parser_version,
+            ),
+        ).fetchall()
+        latest: dict[tuple[int, int], RawExtraction] = {}
+        for row in rows:
+            key = (int(row["page_number"]), int(row["band_index"]))
+            if key not in latest:
+                latest[key] = _extraction_from_row(row)
+        return latest
+
+
+def _extraction_from_row(row: sqlite3.Row) -> RawExtraction:
+    """Convert a `scrape_extractions` row into a `RawExtraction` model."""
+    return RawExtraction.model_validate(dict(row))

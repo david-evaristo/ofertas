@@ -99,23 +99,59 @@ def make_content_hash(
     valid_from: datetime | None = None,
     valid_until: datetime | None = None,
     campaign_tags: list[str] | None = None,
+    *,
+    club_price: Decimal | None = None,
+    club_type: str | None = None,
+    requires_membership: bool = False,
+    limit_per_customer: str | None = None,
+    channel: str = "online",
+    campaign_key: str | None = None,
 ) -> str:
     """Generate a SHA-256 hash of the offer's relevant content.
 
-    Price, validity, or campaign changes produce a different hash, which
-    triggers a new record in `price_history`.
+    Price, validity, club terms, or campaign changes produce a different hash,
+    which triggers a new record in `price_history`.
     """
     tags = ",".join(sorted(campaign_tags or []))
-    payload = "|".join(
+    parts = [
+        _decimal_hash_part(current_price),
+        _decimal_hash_part(previous_price),
+        _datetime_hash_part(valid_from),
+        _datetime_hash_part(valid_until),
+        tags,
+    ]
+    if any(
         (
-            _decimal_hash_part(current_price),
-            _decimal_hash_part(previous_price),
-            _datetime_hash_part(valid_from),
-            _datetime_hash_part(valid_until),
-            tags,
+            club_price is not None,
+            club_type is not None,
+            requires_membership,
+            limit_per_customer is not None,
+            channel != "online",
+            campaign_key is not None,
         )
-    )
+    ):
+        parts.extend(
+            (
+                _decimal_hash_part(club_price),
+                club_type or "",
+                "1" if requires_membership else "0",
+                limit_per_customer or "",
+                channel,
+                campaign_key or "",
+            )
+        )
+    payload = "|".join(parts)
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _merge_review_reason(existing: str | None, addition: str) -> str:
+    """Combine deterministic review reasons without duplicates."""
+    if not existing:
+        return addition
+    parts = [part.strip() for part in existing.split(";") if part.strip()]
+    if addition not in parts:
+        parts.append(addition)
+    return "; ".join(parts)
 
 
 def normalize_offer(raw: RawOffer) -> OfferIn:
@@ -132,13 +168,26 @@ def normalize_offer(raw: RawOffer) -> OfferIn:
     if previous_price is not None and previous_price <= current_price:
         previous_price = None
 
+    needs_review = raw.needs_review
+    review_reason = raw.review_reason
+    club_price = parse_price(raw.raw_club_price)
+    if club_price is not None and (club_price <= 0 or club_price >= current_price):
+        club_price = None
+        needs_review = True
+        review_reason = _merge_review_reason(review_reason, "invalid club price")
+
     category_name, category_slug = category_from_paths(raw.category_path)
     unit = (raw.unit or "un").strip() or "un"
     description = clean_html(raw.description)
+    limit_per_customer = clean_html(raw.limit_per_customer)
 
     return OfferIn(
         supermarket_slug=raw.supermarket_slug,
         store_region_key=raw.store_region_key,
+        store_region_keys=list(raw.store_region_keys),
+        channel=raw.channel,
+        campaign_key=raw.campaign_key,
+        store_scope=raw.store_scope,
         external_id=raw.external_id,
         sku_id=raw.sku_id,
         ean=normalize_ean(raw.ean),
@@ -152,10 +201,17 @@ def normalize_offer(raw: RawOffer) -> OfferIn:
         dedup_key=make_dedup_key(name, raw.brand, unit),
         current_price=current_price,
         previous_price=previous_price,
+        club_price=club_price,
+        club_type=raw.club_type,
+        requires_membership=raw.requires_membership,
+        limit_per_customer=limit_per_customer,
         discount_pct=calculate_discount_pct(current_price, previous_price),
         valid_from=raw.valid_from,
         valid_until=raw.valid_until,
         campaign_tags=list(raw.campaign_tags),
+        confidence=raw.confidence,
+        needs_review=needs_review,
+        review_reason=review_reason,
         source_url=raw.source_url,
         content_hash=make_content_hash(
             current_price,
@@ -163,5 +219,11 @@ def normalize_offer(raw: RawOffer) -> OfferIn:
             raw.valid_from,
             raw.valid_until,
             raw.campaign_tags,
+            club_price=club_price,
+            club_type=raw.club_type,
+            requires_membership=raw.requires_membership,
+            limit_per_customer=limit_per_customer,
+            channel=raw.channel,
+            campaign_key=raw.campaign_key,
         ),
     )

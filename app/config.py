@@ -40,6 +40,24 @@ class Settings(BaseSettings):
     jauserve_base_url: str = "https://www.jauserve.com.br"
     jauserve_store_postcodes: str = "13560-190,13560-462"
     jauserve_max_pages: int = Field(default=200, ge=1, le=500)
+    jauserve_flyers_url: str = (
+        "https://jauservesupermercados.com.br/tabloides/cidades/sao-carlos/"
+    )
+    jauserve_sao_carlos_store_numbers: str = "06,07,09,10,13,18,22,32"
+    jauserve_flyers_enabled_campaigns: str = ""
+
+    flyer_storage_dir: Path = Path("data/flyers")
+    flyer_retention_days: int = Field(default=30, ge=1)
+    flyer_dpi: int = Field(default=180, ge=72, le=600)
+    flyer_bands_per_page: int = Field(default=3, ge=1, le=10)
+    flyer_overlap_ratio: float = Field(default=0.15, ge=0.0, lt=0.5)
+    flyer_llm_provider: str = "gemini"
+    flyer_llm_model: str = "gemini-2.5-flash"
+    flyer_llm_api_key: str | None = None
+    flyer_llm_max_concurrency: int = Field(default=3, ge=1, le=20)
+    flyer_llm_timeout_seconds: float = Field(default=45.0, gt=0.0)
+    flyer_llm_max_retries: int = Field(default=3, ge=0, le=10)
+    flyer_confidence_threshold: float = Field(default=0.70, ge=0.0, le=1.0)
 
     supertonin_base_url: str = "https://www.supertonin.com.br"
     supertonin_offers_path: str = "/ofertas"
@@ -76,6 +94,30 @@ class Settings(BaseSettings):
                 seen.add(postcode)
                 postcodes.append(postcode)
         return postcodes
+
+    @property
+    def jauserve_store_numbers(self) -> list[str]:
+        """Return the configured Sao Carlos physical store numbers without duplicates."""
+        numbers: list[str] = []
+        seen: set[str] = set()
+        for part in self.jauserve_sao_carlos_store_numbers.split(","):
+            number = part.strip()
+            if number and number not in seen:
+                seen.add(number)
+                numbers.append(number)
+        return numbers
+
+    @property
+    def jauserve_enabled_campaigns(self) -> list[str]:
+        """Return enabled flyer campaign keys/titles, or empty list for all."""
+        campaigns: list[str] = []
+        seen: set[str] = set()
+        for part in self.jauserve_flyers_enabled_campaigns.split(","):
+            campaign = part.strip()
+            if campaign and campaign not in seen:
+                seen.add(campaign)
+                campaigns.append(campaign)
+        return campaigns
 
     api_default_limit: int = Field(default=20, ge=1, le=100)
     api_max_limit: int = Field(default=100, ge=1, le=500)

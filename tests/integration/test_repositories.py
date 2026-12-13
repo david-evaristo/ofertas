@@ -8,12 +8,14 @@ from decimal import Decimal
 import pytest
 
 from app.domain.exceptions import PersistenceError
-from app.domain.schemas import OfferIn
+from app.domain.schemas import OfferIn, RawExtraction
 from app.persistence.database import connect, init_db
 from app.persistence.repositories import (
     CategoryRepository,
     OfferRepository,
     ProductRepository,
+    ScrapeExtractionRepository,
+    ScrapeRunRepository,
     StoreRepository,
     SupermarketRepository,
 )
@@ -766,3 +768,192 @@ def test_list_product_comparisons_matches_ean_across_supermarkets(
     assert no_ean_comp.best_supermarket_slug == "savegnago"
 
     assert products.compare_product(999999) is None
+
+
+def test_campaign_isolation_expiration_and_offer_stores(
+    conn: sqlite3.Connection, supermarket_id: int
+) -> None:
+    """Isolate deactivation by channel/campaign, expire old offers, and sync offer_stores."""
+    stores = StoreRepository(conn)
+    store_06 = stores.upsert(supermarket_id, "store-06", "Store 06", "Sao Carlos")
+    store_07 = stores.upsert(supermarket_id, "store-07", "Store 07", "Sao Carlos")
+
+    products = ProductRepository(conn)
+    offers_repo = OfferRepository(conn)
+
+    online_offer = make_offer(
+        name="Arroz Tipo 1 5kg",
+        external_id="arroz-1",
+        current_price=Decimal("24.90"),
+        previous_price=None,
+        store_region_key=None,
+    ).model_copy(update={"channel": "online", "campaign_key": None})
+
+    flyer_a_offer = make_offer(
+        name="Cafe Torrado 500g",
+        external_id=None,
+        current_price=Decimal("15.90"),
+        previous_price=Decimal("18.90"),
+        store_region_key=None,
+    ).model_copy(
+        update={
+            "channel": "physical",
+            "campaign_key": "weekend-flyer",
+            "store_scope": "all",
+            "club_price": Decimal("13.90"),
+            "club_type": "js_card",
+            "requires_membership": False,
+            "limit_per_customer": "3 units per CPF",
+        }
+    )
+
+    flyer_b_offer = make_offer(
+        name="Picanha Bovina kg",
+        external_id=None,
+        current_price=Decimal("49.90"),
+        previous_price=None,
+        store_region_key=None,
+        valid_until=datetime(2020, 1, 1, 0, 0, tzinfo=UTC),
+    ).model_copy(
+        update={
+            "channel": "physical",
+            "campaign_key": "protein-flyer",
+            "store_scope": "specific",
+        }
+    )
+
+    res_online = products.upsert_offer(
+        online_offer, supermarket_id=supermarket_id, store_id=None, store_id_resolved=True
+    )
+    res_flyer_a = products.upsert_offer(
+        flyer_a_offer,
+        supermarket_id=supermarket_id,
+        store_id=None,
+        store_id_resolved=True,
+        store_ids=[store_06, store_07],
+    )
+    res_flyer_b = products.upsert_offer(
+        flyer_b_offer,
+        supermarket_id=supermarket_id,
+        store_id=None,
+        store_id_resolved=True,
+        store_ids=[store_06],
+    )
+
+    assert products.list_offer_store_ids(res_flyer_a.offer_id) == [store_06, store_07]
+    assert products.list_offer_store_ids(res_flyer_b.offer_id) == [store_06]
+
+    # Deactivating missing offers in weekend-flyer must not touch online or protein-flyer.
+    deactivated = products.deactivate_missing_offers(
+        supermarket_id,
+        None,
+        [],
+        channel="physical",
+        campaign_key="weekend-flyer",
+    )
+    assert deactivated == 1
+
+    online_page = offers_repo.list_offers(channel="online", active=True)
+    assert online_page.total == 1
+    assert online_page.items[0].id == res_online.offer_id
+
+    physical_page = offers_repo.list_offers(channel="physical", active=True)
+    assert physical_page.total == 1
+    assert physical_page.items[0].id == res_flyer_b.offer_id
+
+    # Expired physical offers are deactivated without touching online offers.
+    expired_count = products.deactivate_expired_offers(
+        supermarket_id,
+        channel="physical",
+        now=datetime(2025, 1, 1, 0, 0, tzinfo=UTC),
+    )
+    assert expired_count == 1
+    assert offers_repo.list_offers(channel="physical", active=True).total == 0
+    assert offers_repo.list_offers(channel="online", active=True).total == 1
+
+
+def test_scrape_extraction_repository_cache_lookup(
+    conn: sqlite3.Connection, supermarket_id: int
+) -> None:
+    """Persist band extractions and return the latest status per `(page, band)`."""
+    runs = ScrapeRunRepository(conn)
+    run1 = runs.start(supermarket_id)
+    repo = ScrapeExtractionRepository(conn)
+
+    repo.insert(
+        RawExtraction(
+            scrape_run_id=run1,
+            supermarket_id=supermarket_id,
+            channel="physical",
+            campaign_key="weekend-flyer",
+            extraction_type="flyer_pdf_band",
+            source_url="https://example.com/flyer.pdf",
+            file_path="data/flyers/jauserve/abc.pdf",
+            file_size_bytes=1024,
+            page_number=1,
+            band_index=0,
+            payload_sha256="sha-1",
+            model_name="gemini-2.5-flash",
+            prompt_version="v1",
+            parser_version="v1",
+            status="success",
+            raw_payload='{"items": []}',
+        )
+    )
+    repo.insert(
+        RawExtraction(
+            scrape_run_id=run1,
+            supermarket_id=supermarket_id,
+            channel="physical",
+            campaign_key="weekend-flyer",
+            extraction_type="flyer_pdf_band",
+            source_url="https://example.com/flyer.pdf",
+            file_path="data/flyers/jauserve/abc.pdf",
+            file_size_bytes=1024,
+            page_number=1,
+            band_index=1,
+            payload_sha256="sha-1",
+            model_name="gemini-2.5-flash",
+            prompt_version="v1",
+            parser_version="v1",
+            status="failed",
+            error="timeout",
+            raw_payload="{}",
+        )
+    )
+
+    run2 = runs.start(supermarket_id)
+    repo.insert(
+        RawExtraction(
+            scrape_run_id=run2,
+            supermarket_id=supermarket_id,
+            channel="physical",
+            campaign_key="weekend-flyer",
+            extraction_type="flyer_pdf_band",
+            source_url="https://example.com/flyer.pdf",
+            file_path="data/flyers/jauserve/abc.pdf",
+            file_size_bytes=1024,
+            page_number=1,
+            band_index=1,
+            payload_sha256="sha-1",
+            model_name="gemini-2.5-flash",
+            prompt_version="v1",
+            parser_version="v1",
+            status="success",
+            raw_payload='{"items": [{"name": "Rice"}]}',
+        )
+    )
+
+    latest = repo.get_latest_by_band(
+        supermarket_id=supermarket_id,
+        extraction_type="flyer_pdf_band",
+        payload_sha256="sha-1",
+        model_name="gemini-2.5-flash",
+        prompt_version="v1",
+        parser_version="v1",
+    )
+    assert set(latest.keys()) == {(1, 0), (1, 1)}
+    assert latest[(1, 0)].status == "success"
+    assert latest[(1, 1)].status == "success"
+    assert len(repo.list_by_run(run1)) == 2
+    assert len(repo.list_by_run(run2)) == 1
