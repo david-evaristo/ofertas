@@ -13,6 +13,7 @@ from app.collectors.registry import get_collector
 from app.config import Settings, get_settings
 from app.domain.exceptions import ParserError
 from app.domain.schemas import OfferChannel, RawOffer
+from app.logging_config import log_context
 from app.persistence.repositories import (
     ProductRepository,
     ScrapeExtractionRepository,
@@ -21,6 +22,7 @@ from app.persistence.repositories import (
     StoreRepository,
     SupermarketRepository,
 )
+from app.processing.flyer_extractor import CollectionTelemetry
 from app.processing.normalizer import normalize_offer
 
 logger = logging.getLogger(__name__)
@@ -43,6 +45,12 @@ class IngestionReport:
     items_updated: int
     items_deactivated: int
     parse_errors: int
+    elapsed_seconds: float = 0.0
+    collect_seconds: float = 0.0
+    persist_seconds: float = 0.0
+    needs_review_count: int = 0
+    club_offers_count: int = 0
+    telemetry: CollectionTelemetry | None = None
 
 
 def _display_name(slug: str) -> str:
@@ -158,6 +166,11 @@ def _merge_reports(
     supermarket_slug: str,
     region_key: str | None,
     reports: Sequence[IngestionReport],
+    *,
+    elapsed_seconds: float = 0.0,
+    collect_seconds: float = 0.0,
+    persist_seconds: float = 0.0,
+    telemetry: CollectionTelemetry | None = None,
 ) -> IngestionReport:
     """Aggregate one report per store into the report returned to the caller."""
     status: ScrapeRunStatus = "success"
@@ -174,6 +187,12 @@ def _merge_reports(
         items_updated=sum(report.items_updated for report in reports),
         items_deactivated=sum(report.items_deactivated for report in reports),
         parse_errors=sum(report.parse_errors for report in reports),
+        elapsed_seconds=elapsed_seconds,
+        collect_seconds=collect_seconds,
+        persist_seconds=persist_seconds,
+        needs_review_count=sum(report.needs_review_count for report in reports),
+        club_offers_count=sum(report.club_offers_count for report in reports),
+        telemetry=telemetry,
     )
 
 
@@ -220,8 +239,11 @@ def ingest_raw_offers(
     items_new = 0
     items_updated = 0
     parse_errors = 0
+    needs_review_count = 0
+    club_offers_count = 0
     normalize_seconds = 0.0
     persist_seconds = 0.0
+    progress_step = 100 if len(raw_offers) > 250 else 50
 
     for index, raw in enumerate(raw_offers, start=1):
         candidate = _apply_region_key(raw, store_region_key)
@@ -260,6 +282,10 @@ def ingest_raw_offers(
         persist_seconds += monotonic() - db_started
         scope_key = (offer.channel, offer.campaign_key)
         seen_by_scope.setdefault(scope_key, []).append(result.product_id)
+        if offer.needs_review:
+            needs_review_count += 1
+        if offer.club_price is not None:
+            club_offers_count += 1
         if result.product_created:
             items_new += 1
             logger.debug("Inserted new product %r (id=%d)", offer.name, result.product_id)
@@ -267,7 +293,7 @@ def ingest_raw_offers(
             items_updated += 1
             logger.debug("Updated product %r (id=%d)", offer.name, result.product_id)
 
-        if index % 10 == 0 or index == len(raw_offers):
+        if index % progress_step == 0 or index == len(raw_offers):
             logger.info(
                 "Persisted %d/%d raw offers (%d new, %d updated, %d invalid)",
                 index,
@@ -331,7 +357,8 @@ def ingest_raw_offers(
     elapsed = monotonic() - started
     logger.info(
         "Ingestion finished for %s (region=%s): status=%s found=%d new=%d updated=%d "
-        "deactivated=%d invalid=%d elapsed=%.2fs normalize=%.2fs persist=%.2fs deactivate=%.2fs",
+        "deactivated=%d invalid=%d needs_review=%d club=%d elapsed=%.2fs normalize=%.2fs "
+        "persist=%.2fs deactivate=%.2fs",
         supermarket_slug,
         store_region_key,
         status,
@@ -340,6 +367,8 @@ def ingest_raw_offers(
         items_updated,
         items_deactivated,
         parse_errors,
+        needs_review_count,
+        club_offers_count,
         elapsed,
         normalize_seconds,
         persist_seconds,
@@ -356,6 +385,10 @@ def ingest_raw_offers(
         items_updated=items_updated,
         items_deactivated=items_deactivated,
         parse_errors=parse_errors,
+        elapsed_seconds=elapsed,
+        persist_seconds=persist_seconds,
+        needs_review_count=needs_review_count,
+        club_offers_count=club_offers_count,
     )
 
 
@@ -379,99 +412,130 @@ async def run_collection(
     default_channel: OfferChannel = "physical" if is_physical else "online"
     total_started = monotonic()
 
-    logger.info("Starting collection for %s at %s", slug, collector.base_url)
-    catalog_started = monotonic()
-    supermarket_id, stores = ensure_catalog_entry(
-        conn,
-        catalog_slug,
-        website=collector.catalog_website,
-        region_keys=region_keys,
-    )
-    physical_store_map = (
-        _ensure_physical_stores(conn, supermarket_id, catalog_slug, settings)
-        if is_physical
-        else {}
-    )
-    logger.info(
-        "Catalog ready for %s: supermarket_id=%d regions=%s elapsed=%.2fs",
-        catalog_slug,
-        supermarket_id,
-        [region_key for region_key, _ in stores],
-        monotonic() - catalog_started,
-    )
-
-    runs = ScrapeRunRepository(conn)
-    run_ids = [runs.start(supermarket_id, store_id) for _, store_id in stores]
-    conn.commit()
-    logger.info("Created scrape run(s): %s", run_ids)
-
-    try:
-        collector.bind_run_context(conn, supermarket_id, run_ids[0])
-        collect_started = monotonic()
-        raw_offers = await collector.collect()
-        collect_seconds = monotonic() - collect_started
+    with log_context(slug=slug):
+        logger.info("Starting collection for %s at %s", slug, collector.base_url)
+        catalog_started = monotonic()
+        supermarket_id, stores = ensure_catalog_entry(
+            conn,
+            catalog_slug,
+            website=collector.catalog_website,
+            region_keys=region_keys,
+        )
+        physical_store_map = (
+            _ensure_physical_stores(conn, supermarket_id, catalog_slug, settings)
+            if is_physical
+            else {}
+        )
         logger.info(
-            "Collected %d raw offers from %s in %.2fs",
-            len(raw_offers),
-            slug,
-            collect_seconds,
+            "Catalog ready for %s: supermarket_id=%d regions=%s elapsed=%.2fs",
+            catalog_slug,
+            supermarket_id,
+            [region_key for region_key, _ in stores],
+            monotonic() - catalog_started,
         )
 
-        if collector.extractions:
-            extractions_repo = ScrapeExtractionRepository(conn)
-            for extraction in collector.extractions:
-                if extraction.id is None:
-                    extractions_repo.insert(
-                        extraction.model_copy(
-                            update={
-                                "scrape_run_id": extraction.scrape_run_id or run_ids[0],
-                                "supermarket_id": extraction.supermarket_id or supermarket_id,
-                            }
+        runs = ScrapeRunRepository(conn)
+        run_ids = [runs.start(supermarket_id, store_id) for _, store_id in stores]
+        conn.commit()
+        with log_context(slug=slug, run_id=run_ids[0]):
+            logger.info("Created scrape run(s): %s", run_ids)
+
+            try:
+                collector.bind_run_context(conn, supermarket_id, run_ids[0])
+                collect_started = monotonic()
+                raw_offers = await collector.collect()
+                collect_seconds = monotonic() - collect_started
+                logger.info(
+                    "Collected %d raw offers from %s in %.2fs",
+                    len(raw_offers),
+                    slug,
+                    collect_seconds,
+                )
+
+                if collector.extractions:
+                    extractions_repo = ScrapeExtractionRepository(conn)
+                    for extraction in collector.extractions:
+                        if extraction.id is None:
+                            extractions_repo.insert(
+                                extraction.model_copy(
+                                    update={
+                                        "scrape_run_id": extraction.scrape_run_id or run_ids[0],
+                                        "supermarket_id": (
+                                            extraction.supermarket_id or supermarket_id
+                                        ),
+                                    }
+                                )
+                            )
+
+                group_started = monotonic()
+                grouped = _group_offers_by_region(raw_offers, region_keys)
+                reports: list[IngestionReport] = []
+                persist_started = monotonic()
+                for (region_key, store_id), run_id in zip(stores, run_ids, strict=True):
+                    reports.append(
+                        ingest_raw_offers(
+                            conn,
+                            grouped[region_key],
+                            supermarket_slug=catalog_slug,
+                            store_region_key=region_key,
+                            supermarket_id=supermarket_id,
+                            store_id=store_id,
+                            run_id=run_id,
+                            complete=collector.complete,
+                            default_channel=default_channel,
+                            store_id_by_region=physical_store_map,
                         )
                     )
-
-        group_started = monotonic()
-        grouped = _group_offers_by_region(raw_offers, region_keys)
-        reports: list[IngestionReport] = []
-        persist_started = monotonic()
-        for (region_key, store_id), run_id in zip(stores, run_ids, strict=True):
-            reports.append(
-                ingest_raw_offers(
-                    conn,
-                    grouped[region_key],
-                    supermarket_slug=catalog_slug,
-                    store_region_key=region_key,
-                    supermarket_id=supermarket_id,
-                    store_id=store_id,
-                    run_id=run_id,
-                    complete=collector.complete,
-                    default_channel=default_channel,
-                    store_id_by_region=physical_store_map,
+                persist_seconds = monotonic() - persist_started
+                conn.commit()
+                total_seconds = monotonic() - total_started
+                telemetry = collector.telemetry
+                report = _merge_reports(
+                    catalog_slug,
+                    region_keys[0],
+                    reports,
+                    elapsed_seconds=total_seconds,
+                    collect_seconds=collect_seconds,
+                    persist_seconds=persist_seconds,
+                    telemetry=telemetry,
                 )
-            )
-        persist_seconds = monotonic() - persist_started
-        conn.commit()
-        report = _merge_reports(catalog_slug, region_keys[0], reports)
-        logger.info(
-            "Collection pipeline finished for %s: status=%s total=%.2fs collect=%.2fs "
-            "group=%.2fs persist=%.2fs",
-            slug,
-            report.status,
-            monotonic() - total_started,
-            collect_seconds,
-            monotonic() - group_started,
-            persist_seconds,
-        )
-        return report
-    except Exception as exc:  # noqa: BLE001 - audit any failure before re-raising
-        conn.rollback()
-        for run_id in run_ids:
-            runs.finish(run_id, status="failed", error=str(exc))
-        conn.commit()
-        logger.exception(
-            "Collection run(s) %s for %s failed after %.2fs",
-            run_ids,
-            slug,
-            monotonic() - total_started,
-        )
-        raise
+                extra_flyer_info = ""
+                if telemetry is not None:
+                    total_llm = sum(c.bands_llm for c in telemetry.campaigns)
+                    total_cached = sum(c.bands_cached for c in telemetry.campaigns)
+                    extra_flyer_info = (
+                        f" campaigns={len(telemetry.campaigns)}"
+                        f" bands_cached={total_cached} llm_calls={total_llm}"
+                    )
+                logger.info(
+                    "Collection pipeline finished for %s: status=%s found=%d new=%d updated=%d "
+                    "deactivated=%d invalid=%d needs_review=%d club=%d total=%.2fs "
+                    "collect=%.2fs group=%.2fs persist=%.2fs%s",
+                    slug,
+                    report.status,
+                    report.items_found,
+                    report.items_new,
+                    report.items_updated,
+                    report.items_deactivated,
+                    report.parse_errors,
+                    report.needs_review_count,
+                    report.club_offers_count,
+                    total_seconds,
+                    collect_seconds,
+                    monotonic() - group_started,
+                    persist_seconds,
+                    extra_flyer_info,
+                )
+                return report
+            except Exception as exc:  # noqa: BLE001 - audit any failure before re-raising
+                conn.rollback()
+                for run_id in run_ids:
+                    runs.finish(run_id, status="failed", error=str(exc))
+                conn.commit()
+                logger.exception(
+                    "Collection run(s) %s for %s failed after %.2fs",
+                    run_ids,
+                    slug,
+                    monotonic() - total_started,
+                )
+                raise

@@ -20,6 +20,9 @@ class Settings(BaseSettings):
     app_name: str = "Offers Platform - São Carlos/SP"
     app_env: str = "development"
     log_level: str = "INFO"
+    log_dir: Path = Path("data/logs")
+    log_to_file: bool = True
+    log_retention_days: int = Field(default=30, ge=1)
 
     database_path: Path = Path("data/offers.db")
 

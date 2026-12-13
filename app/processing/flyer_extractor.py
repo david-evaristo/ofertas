@@ -5,9 +5,11 @@ import json
 import logging
 import random
 import re
+from collections import Counter
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import ROUND_HALF_UP, Decimal
+from time import monotonic
 from typing import Protocol
 
 from app.domain.exceptions import CollectorError
@@ -15,6 +17,7 @@ from app.domain.schemas import (
     FlyerBandExtraction,
     FlyerItemExtraction,
     RawExtraction,
+    RawOffer,
 )
 from app.persistence.repositories import ScrapeExtractionRepository
 from app.processing.normalizer import _normalize_key_part
@@ -46,6 +49,145 @@ Rules:
 6. Extract `pdf_valid_from` and `pdf_valid_until` in ISO YYYY-MM-DD format if visible.
 7. Provide a realistic `confidence` score between 0.0 and 1.0.
 """.strip()
+
+
+@dataclass(frozen=True)
+class BandExtractionSummary:
+    """Operational metrics for one campaign's band extraction pass."""
+
+    total_bands: int
+    cached_bands: int
+    pending_bands: int
+    resumed_failed_bands: int
+    llm_calls: int
+    failed_bands: int
+    raw_items_extracted: int
+    elapsed_seconds: float
+
+
+@dataclass(frozen=True)
+class CampaignCollectionSummary:
+    """Structured summary of one physical flyer campaign collection."""
+
+    campaign_key: str
+    title: str
+    pdf_sha256: str
+    pdf_size_bytes: int
+    pdf_cached: bool
+    page_count: int
+    bands_total: int
+    bands_cached: int
+    bands_llm: int
+    bands_resumed_failed: int
+    raw_items: int
+    merged_items: int
+    offers_emitted: int
+    skipped_online_only: bool
+    skipped_store_scope: int
+    needs_review_count: int
+    review_reasons: dict[str, int]
+    valid_from: str | None
+    valid_until: str | None
+    elapsed_seconds: float
+
+
+@dataclass
+class CollectionTelemetry:
+    """Aggregated operational telemetry produced by a collector run."""
+
+    campaigns_discovered: int = 0
+    campaigns_selected: int = 0
+    campaigns_skipped: list[str] = field(default_factory=list)
+    campaigns: list[CampaignCollectionSummary] = field(default_factory=list)
+    enriched_offers: int = 0
+    enriched_ean: int = 0
+    enriched_image_url: int = 0
+    expired_pdfs_removed: int = 0
+
+
+def _format_size_mb(size_bytes: int) -> str:
+    """Format byte sizes into a compact human-readable KB/MB string."""
+    if size_bytes >= 1024 * 1024:
+        return f"{size_bytes / (1024 * 1024):.2f}MB"
+    if size_bytes >= 1024:
+        return f"{size_bytes / 1024:.1f}KB"
+    return f"{size_bytes}B"
+
+
+def log_flyer_discovery(
+    target_logger: logging.Logger,
+    *,
+    listing_url: str,
+    discovered_keys: Sequence[str],
+    selected_keys: Sequence[str],
+) -> list[str]:
+    """Log discovered vs. enabled flyer campaigns and return skipped keys."""
+    selected_set = set(selected_keys)
+    skipped_keys = [key for key in discovered_keys if key not in selected_set]
+    target_logger.info(
+        "Discovered %d flyer(s) at %s; selected %d: %s; skipped %d: %s",
+        len(discovered_keys),
+        listing_url,
+        len(selected_keys),
+        list(selected_keys),
+        len(skipped_keys),
+        skipped_keys,
+    )
+    return skipped_keys
+
+
+def log_campaign_start(
+    target_logger: logging.Logger,
+    *,
+    index: int,
+    total: int,
+    campaign_key: str,
+    title: str,
+    valid_until: str | None,
+    pdf_url: str,
+) -> None:
+    """Log the start of a physical flyer campaign."""
+    target_logger.info(
+        "[campaign %d/%d] Starting campaign=%s title=%r valid_until=%s url=%s",
+        index,
+        total,
+        campaign_key,
+        title,
+        valid_until or "unknown",
+        pdf_url,
+    )
+
+
+def log_campaign_pdf_ready(
+    target_logger: logging.Logger,
+    *,
+    campaign_key: str,
+    sha256: str,
+    size_bytes: int,
+    pdf_cached: bool,
+    bands: Sequence[PdfBand],
+    dpi: int,
+    image_format: str,
+    download_seconds: float,
+    slice_seconds: float,
+) -> int:
+    """Log downloaded/cached PDF details and return the page count."""
+    page_count = len({band.page_number for band in bands})
+    target_logger.info(
+        "[%s] PDF ready: sha256=%s size=%s pdf_cache=%s pages=%d bands=%d "
+        "(%ddpi %s) download=%.2fs slice=%.2fs",
+        campaign_key,
+        sha256[:8],
+        _format_size_mb(size_bytes),
+        "hit" if pdf_cached else "miss",
+        page_count,
+        len(bands),
+        dpi,
+        image_format,
+        download_seconds,
+        slice_seconds,
+    )
+    return page_count
 
 
 class FlyerVisionExtractor(Protocol):
@@ -173,11 +315,15 @@ class GeminiFlyerExtractor:
                     if attempt >= self._max_retries or not _is_transient_error(exc):
                         break
                     delay = min(16.0, float(2**attempt)) + random.uniform(0.0, 0.5)
+                    campaign_suffix = f" campaign={campaign_title!r}" if campaign_title else ""
                     logger.warning(
-                        "Retrying Gemini band (%d, %d) after attempt %d failed: %s",
+                        "Retrying Gemini band (p%db%d) attempt %d/%d in %.2fs%s: %s",
                         band.page_number,
                         band.band_index,
                         attempt + 1,
+                        self._max_retries + 1,
+                        delay,
+                        campaign_suffix,
                         exc,
                     )
                     await asyncio.sleep(delay)
@@ -203,8 +349,10 @@ async def extract_flyer_bands_with_cache(
     campaign_title: str | None = None,
     html_valid_until: str | None = None,
     on_band_persisted: Callable[[], None] | None = None,
+    on_summary: Callable[[BandExtractionSummary], None] | None = None,
 ) -> list[tuple[PdfBand, FlyerBandExtraction]]:
     """Extract all flyer bands, reusing cached successes and resuming failed bands."""
+    started = monotonic()
     cached_by_band: dict[tuple[int, int], RawExtraction] = {}
     if extraction_repo is not None and supermarket_id is not None:
         cached_by_band = extraction_repo.get_latest_by_band(
@@ -218,6 +366,7 @@ async def extract_flyer_bands_with_cache(
 
     results: dict[tuple[int, int], FlyerBandExtraction] = {}
     pending_bands: list[PdfBand] = []
+    resumed_failed_count = 0
 
     for band in bands:
         key = (band.page_number, band.band_index)
@@ -225,35 +374,75 @@ async def extract_flyer_bands_with_cache(
         if cached is not None and cached.status == "success":
             results[key] = FlyerBandExtraction.model_validate_json(cached.raw_payload)
         else:
+            if cached is not None and cached.status == "failed":
+                resumed_failed_count += 1
             pending_bands.append(band)
 
+    total_bands = len(bands)
+    cached_count = len(results)
+    sha_short = payload_sha256[:8]
     if pending_bands:
+        fresh_count = len(pending_bands) - resumed_failed_count
         logger.info(
-            "Extracting %d/%d bands for campaign %s (%d cached)",
-            len(pending_bands),
-            len(bands),
+            "[%s] Band cache: %d/%d cached, %d pending (retrying_failed=%d, fresh=%d) "
+            "| model=%s prompt=%s sha256=%s",
             campaign_key,
-            len(results),
+            cached_count,
+            total_bands,
+            len(pending_bands),
+            resumed_failed_count,
+            fresh_count,
+            extractor.model_name,
+            extractor.prompt_version,
+            sha_short,
         )
     else:
         logger.info(
-            "Reusing all %d cached bands for campaign %s (0 LLM calls)",
-            len(bands),
+            "[%s] Band cache: HIT (%d/%d cached, 0 LLM calls) | model=%s prompt=%s sha256=%s",
             campaign_key,
+            cached_count,
+            total_bands,
+            extractor.model_name,
+            extractor.prompt_version,
+            sha_short,
         )
 
+    completed_count = cached_count
+    llm_calls = 0
     failures: list[str] = []
 
     async def _run_band(band: PdfBand) -> None:
+        nonlocal completed_count, llm_calls
         key = (band.page_number, band.band_index)
         can_persist = (
             extraction_repo is not None
             and scrape_run_id is not None
             and supermarket_id is not None
         )
+        band_started = monotonic()
+        logger.debug(
+            "[%s] Sending band (p%db%d, %d bytes) to %s",
+            campaign_key,
+            band.page_number,
+            band.band_index,
+            len(band.image_bytes),
+            extractor.model_name,
+        )
         try:
             extracted = await extractor.extract_band(band, campaign_title=campaign_title)
             results[key] = extracted
+            completed_count += 1
+            llm_calls += 1
+            logger.info(
+                "[%s] Band %d/%d done (p%db%d): items=%d elapsed=%.2fs source=llm",
+                campaign_key,
+                completed_count,
+                total_bands,
+                band.page_number,
+                band.band_index,
+                len(extracted.items),
+                monotonic() - band_started,
+            )
             if can_persist:
                 assert extraction_repo is not None
                 extraction_repo.insert(
@@ -282,6 +471,17 @@ async def extract_flyer_bands_with_cache(
                 if on_band_persisted is not None:
                     on_band_persisted()
         except Exception as exc:  # noqa: BLE001 - persist per-band failure for resumption
+            completed_count += 1
+            logger.warning(
+                "[%s] Band %d/%d FAILED (p%db%d): elapsed=%.2fs error=%s",
+                campaign_key,
+                completed_count,
+                total_bands,
+                band.page_number,
+                band.band_index,
+                monotonic() - band_started,
+                exc,
+            )
             failures.append(f"p{band.page_number}b{band.band_index}: {exc}")
             if can_persist:
                 assert extraction_repo is not None
@@ -312,6 +512,21 @@ async def extract_flyer_bands_with_cache(
 
     if pending_bands:
         await asyncio.gather(*(_run_band(band) for band in pending_bands))
+
+    raw_items_extracted = sum(len(ext.items) for ext in results.values())
+    if on_summary is not None:
+        on_summary(
+            BandExtractionSummary(
+                total_bands=total_bands,
+                cached_bands=cached_count,
+                pending_bands=len(pending_bands),
+                resumed_failed_bands=resumed_failed_count,
+                llm_calls=llm_calls,
+                failed_bands=len(failures),
+                raw_items_extracted=raw_items_extracted,
+                elapsed_seconds=monotonic() - started,
+            )
+        )
 
     if failures:
         raise CollectorError(
@@ -484,3 +699,112 @@ def merge_band_extractions(
         )
 
     return merged
+
+
+def build_campaign_summary(
+    *,
+    campaign_key: str,
+    title: str,
+    pdf_sha256: str,
+    pdf_size_bytes: int,
+    pdf_cached: bool,
+    page_count: int,
+    band_summary: BandExtractionSummary,
+    merged_items: Sequence[MergedFlyerItem],
+    offers: Sequence[RawOffer],
+    elapsed_seconds: float,
+    skipped_online_only: bool = False,
+) -> CampaignCollectionSummary:
+    """Build structured telemetry for one completed physical flyer campaign."""
+    reason_counts: Counter[str] = Counter()
+    for offer in offers:
+        if offer.needs_review and offer.review_reason:
+            for part in offer.review_reason.split(";"):
+                reason = part.strip()
+                if reason:
+                    reason_counts[reason] += 1
+
+    valid_from = next((o.valid_from for o in offers if o.valid_from), None)
+    valid_until = next((o.valid_until for o in offers if o.valid_until), None)
+    if valid_from is None and merged_items:
+        valid_from = merged_items[0].pdf_valid_from
+    if valid_until is None and merged_items:
+        valid_until = merged_items[0].pdf_valid_until
+
+    skipped_store_scope = 0 if skipped_online_only else max(0, len(merged_items) - len(offers))
+    needs_review_count = sum(1 for offer in offers if offer.needs_review)
+
+    return CampaignCollectionSummary(
+        campaign_key=campaign_key,
+        title=title,
+        pdf_sha256=pdf_sha256,
+        pdf_size_bytes=pdf_size_bytes,
+        pdf_cached=pdf_cached,
+        page_count=page_count,
+        bands_total=band_summary.total_bands,
+        bands_cached=band_summary.cached_bands,
+        bands_llm=band_summary.llm_calls,
+        bands_resumed_failed=band_summary.resumed_failed_bands,
+        raw_items=band_summary.raw_items_extracted,
+        merged_items=len(merged_items),
+        offers_emitted=len(offers),
+        skipped_online_only=skipped_online_only,
+        skipped_store_scope=skipped_store_scope,
+        needs_review_count=needs_review_count,
+        review_reasons=dict(reason_counts),
+        valid_from=valid_from,
+        valid_until=valid_until,
+        elapsed_seconds=elapsed_seconds,
+    )
+
+
+def log_campaign_summary(
+    target_logger: logging.Logger,
+    summary: CampaignCollectionSummary,
+) -> None:
+    """Log a concise one-line summary for a completed flyer campaign."""
+    reasons_text = ""
+    if summary.review_reasons:
+        formatted = ", ".join(
+            f"{reason}: {count}" for reason, count in sorted(summary.review_reasons.items())
+        )
+        reasons_text = f" ({formatted})"
+    valid_range = (
+        f"{summary.valid_from or '?'}..{summary.valid_until or '?'}"
+        if (summary.valid_from or summary.valid_until)
+        else "unknown"
+    )
+    target_logger.info(
+        "[%s] Campaign finished: raw_items=%d merged=%d offers=%d skipped_store=%d "
+        "online_only=%s needs_review=%d%s valid=%s elapsed=%.2fs",
+        summary.campaign_key,
+        summary.raw_items,
+        summary.merged_items,
+        summary.offers_emitted,
+        summary.skipped_store_scope,
+        summary.skipped_online_only,
+        summary.needs_review_count,
+        reasons_text,
+        valid_range,
+        summary.elapsed_seconds,
+    )
+
+
+def compute_enrichment_counts(
+    before: Sequence[RawOffer],
+    after: Sequence[RawOffer],
+) -> tuple[int, int, int]:
+    """Return `(matched_offers, enriched_ean, enriched_image_url)` between offer lists."""
+    matched = 0
+    ean_added = 0
+    image_added = 0
+    for prev, curr in zip(before, after, strict=False):
+        added_ean = prev.ean is None and curr.ean is not None
+        added_image = prev.image_url is None and curr.image_url is not None
+        if added_ean or added_image:
+            matched += 1
+        if added_ean:
+            ean_added += 1
+        if added_image:
+            image_added += 1
+    return matched, ean_added, image_added
