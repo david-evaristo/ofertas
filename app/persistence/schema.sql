@@ -60,12 +60,22 @@ CREATE TABLE IF NOT EXISTS offers (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     product_id INTEGER NOT NULL,
     store_id INTEGER,
+    channel TEXT NOT NULL DEFAULT 'online' CHECK (channel IN ('online', 'physical')),
+    campaign_key TEXT,
+    store_scope TEXT NOT NULL DEFAULT 'specific' CHECK (store_scope IN ('all', 'specific', 'unknown')),
     current_price REAL NOT NULL CHECK (current_price > 0),
     previous_price REAL CHECK (previous_price IS NULL OR previous_price >= current_price),
+    club_price REAL CHECK (club_price IS NULL OR (club_price > 0 AND club_price < current_price)),
+    club_type TEXT,
+    requires_membership INTEGER NOT NULL DEFAULT 0 CHECK (requires_membership IN (0, 1)),
+    limit_per_customer TEXT,
     discount_pct REAL CHECK (discount_pct IS NULL OR (discount_pct >= 0 AND discount_pct <= 100)),
     valid_from TEXT,
     valid_until TEXT,
     campaign_tags TEXT NOT NULL DEFAULT '[]',
+    confidence REAL CHECK (confidence IS NULL OR (confidence >= 0 AND confidence <= 1)),
+    needs_review INTEGER NOT NULL DEFAULT 0 CHECK (needs_review IN (0, 1)),
+    review_reason TEXT,
     is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
     source_url TEXT NOT NULL,
     content_hash TEXT NOT NULL,
@@ -77,6 +87,21 @@ CREATE TABLE IF NOT EXISTS offers (
 CREATE INDEX IF NOT EXISTS idx_offers_product_active ON offers (product_id, is_active);
 CREATE INDEX IF NOT EXISTS idx_offers_current_price ON offers (current_price);
 CREATE INDEX IF NOT EXISTS idx_offers_is_active ON offers (is_active);
+CREATE INDEX IF NOT EXISTS idx_offers_channel_campaign_active
+    ON offers (channel, campaign_key, is_active);
+CREATE INDEX IF NOT EXISTS idx_offers_needs_review
+    ON offers (needs_review)
+    WHERE needs_review = 1;
+
+CREATE TABLE IF NOT EXISTS offer_stores (
+    offer_id INTEGER NOT NULL,
+    store_id INTEGER NOT NULL,
+    PRIMARY KEY (offer_id, store_id),
+    FOREIGN KEY (offer_id) REFERENCES offers(id) ON DELETE CASCADE,
+    FOREIGN KEY (store_id) REFERENCES stores(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_offer_stores_store_id ON offer_stores (store_id);
 
 CREATE TABLE IF NOT EXISTS price_history (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -105,3 +130,48 @@ CREATE TABLE IF NOT EXISTS scrape_runs (
     FOREIGN KEY (supermarket_id) REFERENCES supermarkets(id) ON DELETE CASCADE,
     FOREIGN KEY (store_id) REFERENCES stores(id) ON DELETE SET NULL
 );
+
+CREATE TABLE IF NOT EXISTS scrape_extractions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    scrape_run_id INTEGER NOT NULL,
+    supermarket_id INTEGER NOT NULL,
+    store_id INTEGER,
+    channel TEXT NOT NULL DEFAULT 'online' CHECK (channel IN ('online', 'physical')),
+    campaign_key TEXT,
+    extraction_type TEXT NOT NULL,
+    source_url TEXT NOT NULL,
+    file_path TEXT,
+    file_size_bytes INTEGER,
+    page_number INTEGER,
+    band_index INTEGER,
+    http_status INTEGER,
+    payload_sha256 TEXT NOT NULL,
+    model_name TEXT,
+    prompt_version TEXT,
+    parser_version TEXT,
+    status TEXT NOT NULL DEFAULT 'success' CHECK (status IN ('pending', 'success', 'failed')),
+    error TEXT,
+    html_valid_until TEXT,
+    pdf_valid_from TEXT,
+    pdf_valid_until TEXT,
+    raw_payload TEXT NOT NULL,
+    extracted_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+    FOREIGN KEY (scrape_run_id) REFERENCES scrape_runs(id) ON DELETE CASCADE,
+    FOREIGN KEY (supermarket_id) REFERENCES supermarkets(id) ON DELETE CASCADE,
+    FOREIGN KEY (store_id) REFERENCES stores(id) ON DELETE SET NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_scrape_extractions_cache
+    ON scrape_extractions (
+        supermarket_id,
+        extraction_type,
+        payload_sha256,
+        model_name,
+        prompt_version,
+        parser_version,
+        page_number,
+        band_index
+    );
+
+CREATE INDEX IF NOT EXISTS idx_scrape_extractions_run
+    ON scrape_extractions (scrape_run_id);

@@ -109,6 +109,7 @@ def test_list_overviews_reports_registered_slugs_with_zeroes(
 
     assert [overview.slug for overview in overviews] == [
         "jauserve",
+        "jauserve-physical",
         "savegnago",
         "supertonin",
     ]

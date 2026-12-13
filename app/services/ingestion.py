@@ -12,9 +12,10 @@ from app.collectors.base import SupermarketCollector
 from app.collectors.registry import get_collector
 from app.config import Settings, get_settings
 from app.domain.exceptions import ParserError
-from app.domain.schemas import RawOffer
+from app.domain.schemas import OfferChannel, RawOffer
 from app.persistence.repositories import (
     ProductRepository,
+    ScrapeExtractionRepository,
     ScrapeRunRepository,
     ScrapeRunStatus,
     StoreRepository,
@@ -59,10 +60,38 @@ def _region_keys(slug: str, settings: Settings) -> list[str | None]:
     if slug == "jauserve":
         postcodes = settings.jauserve_postcodes
         return list(postcodes) if postcodes else [None]
+    if slug == "jauserve-physical":
+        return [None]
     if slug == "supertonin":
         cd_ids = settings.supertonin_cd_ids
         return [f"cd-{cd_id}" for cd_id in cd_ids] if cd_ids else [None]
     return [None]
+
+
+def _ensure_physical_stores(
+    conn: sqlite3.Connection,
+    supermarket_id: int,
+    supermarket_slug: str,
+    settings: Settings,
+    *,
+    city: str = DEFAULT_CITY,
+) -> dict[str, int]:
+    """Ensure the physical Sao Carlos stores exist for `jauserve-physical`."""
+    if supermarket_slug != "jauserve":
+        return {}
+    name = _display_name(supermarket_slug)
+    stores = StoreRepository(conn)
+    mapping: dict[str, int] = {}
+    for number in settings.jauserve_store_numbers:
+        region_key = f"store-{number}"
+        store_id = stores.upsert(
+            supermarket_id=supermarket_id,
+            region_key=region_key,
+            name=f"{name} {city} ({region_key})",
+            city=city,
+        )
+        mapping[region_key] = store_id
+    return mapping
 
 
 def ensure_catalog_entry(
@@ -159,6 +188,8 @@ def ingest_raw_offers(
     store_id: int | None,
     run_id: int,
     complete: bool = True,
+    default_channel: OfferChannel = "online",
+    store_id_by_region: dict[str, int] | None = None,
 ) -> IngestionReport:
     """Normalize and persist raw offers, then close the scrape run.
 
@@ -168,6 +199,7 @@ def ingest_raw_offers(
     """
     products = ProductRepository(conn)
     runs = ScrapeRunRepository(conn)
+    stores_repo = StoreRepository(conn)
     started = monotonic()
 
     logger.info(
@@ -175,9 +207,10 @@ def ingest_raw_offers(
         len(raw_offers),
         store_region_key,
     )
-    seen_product_ids: list[int] = []
+    seen_by_scope: dict[tuple[OfferChannel, str | None], list[int]] = {}
     category_cache: dict[str, int] = {}
     product_cache: dict[tuple[str, str], int] = {}
+    region_cache: dict[str, int] = dict(store_id_by_region or {})
     items_new = 0
     items_updated = 0
     parse_errors = 0
@@ -195,17 +228,32 @@ def ingest_raw_offers(
             logger.warning("Skipping invalid offer %r: %s", candidate.name, exc)
             continue
 
+        resolved_store_ids: list[int] | None = None
+        if offer.store_region_keys:
+            resolved_store_ids = []
+            for key in offer.store_region_keys:
+                cached_store_id = region_cache.get(key)
+                if cached_store_id is None:
+                    found = stores_repo.get_by_region_key(supermarket_id, key)
+                    if found is not None:
+                        cached_store_id = found.id
+                        region_cache[key] = cached_store_id
+                if cached_store_id is not None and cached_store_id not in resolved_store_ids:
+                    resolved_store_ids.append(cached_store_id)
+
         db_started = monotonic()
         result = products.upsert_offer(
             offer,
             supermarket_id=supermarket_id,
             store_id=store_id,
             store_id_resolved=True,
+            store_ids=resolved_store_ids,
             category_cache=category_cache,
             product_cache=product_cache,
         )
         persist_seconds += monotonic() - db_started
-        seen_product_ids.append(result.product_id)
+        scope_key = (offer.channel, offer.campaign_key)
+        seen_by_scope.setdefault(scope_key, []).append(result.product_id)
         if result.product_created:
             items_new += 1
             logger.debug("Inserted new product %r (id=%d)", offer.name, result.product_id)
@@ -224,14 +272,31 @@ def ingest_raw_offers(
             )
 
     deactivate_started = monotonic()
+    items_deactivated = 0
     if complete:
-        items_deactivated = products.deactivate_missing_offers(
-            supermarket_id,
-            store_id,
-            seen_product_ids,
-        )
+        if seen_by_scope:
+            for (channel, campaign_key), product_ids in seen_by_scope.items():
+                items_deactivated += products.deactivate_missing_offers(
+                    supermarket_id,
+                    store_id,
+                    product_ids,
+                    channel=channel,
+                    campaign_key=campaign_key,
+                )
+        else:
+            items_deactivated += products.deactivate_missing_offers(
+                supermarket_id,
+                store_id,
+                [],
+                channel=default_channel,
+                campaign_key=None,
+            )
+        if default_channel == "physical" or any(ch == "physical" for ch, _ in seen_by_scope):
+            items_deactivated += products.deactivate_expired_offers(
+                supermarket_id,
+                channel="physical",
+            )
     else:
-        items_deactivated = 0
         logger.warning(
             "Collection is incomplete; skipping offer deactivation for %s (region=%s)",
             supermarket_slug,
@@ -302,20 +367,27 @@ async def run_collection(
     """
     settings = settings or get_settings()
     collector = collector or get_collector(slug, settings)
+    catalog_slug = collector.supermarket_slug
     region_keys = _region_keys(slug, settings)
+    default_channel: OfferChannel = "physical" if slug == "jauserve-physical" else "online"
     total_started = monotonic()
 
     logger.info("Starting collection for %s at %s", slug, collector.base_url)
     catalog_started = monotonic()
     supermarket_id, stores = ensure_catalog_entry(
         conn,
-        slug,
+        catalog_slug,
         website=collector.base_url,
         region_keys=region_keys,
     )
+    physical_store_map = (
+        _ensure_physical_stores(conn, supermarket_id, catalog_slug, settings)
+        if slug == "jauserve-physical"
+        else {}
+    )
     logger.info(
         "Catalog ready for %s: supermarket_id=%d regions=%s elapsed=%.2fs",
-        slug,
+        catalog_slug,
         supermarket_id,
         [region_key for region_key, _ in stores],
         monotonic() - catalog_started,
@@ -327,6 +399,7 @@ async def run_collection(
     logger.info("Created scrape run(s): %s", run_ids)
 
     try:
+        collector.bind_run_context(conn, supermarket_id, run_ids[0])
         collect_started = monotonic()
         raw_offers = await collector.collect()
         collect_seconds = monotonic() - collect_started
@@ -337,6 +410,19 @@ async def run_collection(
             collect_seconds,
         )
 
+        if collector.extractions:
+            extractions_repo = ScrapeExtractionRepository(conn)
+            for extraction in collector.extractions:
+                if extraction.id is None:
+                    extractions_repo.insert(
+                        extraction.model_copy(
+                            update={
+                                "scrape_run_id": extraction.scrape_run_id or run_ids[0],
+                                "supermarket_id": extraction.supermarket_id or supermarket_id,
+                            }
+                        )
+                    )
+
         group_started = monotonic()
         grouped = _group_offers_by_region(raw_offers, region_keys)
         reports: list[IngestionReport] = []
@@ -346,17 +432,19 @@ async def run_collection(
                 ingest_raw_offers(
                     conn,
                     grouped[region_key],
-                    supermarket_slug=slug,
+                    supermarket_slug=catalog_slug,
                     store_region_key=region_key,
                     supermarket_id=supermarket_id,
                     store_id=store_id,
                     run_id=run_id,
                     complete=collector.complete,
+                    default_channel=default_channel,
+                    store_id_by_region=physical_store_map,
                 )
             )
         persist_seconds = monotonic() - persist_started
         conn.commit()
-        report = _merge_reports(slug, region_keys[0], reports)
+        report = _merge_reports(catalog_slug, region_keys[0], reports)
         logger.info(
             "Collection pipeline finished for %s: status=%s total=%.2fs collect=%.2fs "
             "group=%.2fs persist=%.2fs",
