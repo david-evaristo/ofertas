@@ -25,7 +25,7 @@ from app.services.catalog_migration import (
     import_reference_catalog,
 )
 from app.services.catalog_stats import catalog_counts
-from app.services.enrichment import enrich_active_products
+from app.services.enrichment import enrich_active_products, revalidate_enriched_products
 from app.services.ingestion import run_collection
 from app.services.pdf_image_backfill import backfill_pdf_images
 from app.services.savegnago_catalog_sync import sync_savegnago_catalog
@@ -330,6 +330,37 @@ def _backfill_pdf_images(args: argparse.Namespace, settings: Settings) -> int:
     return 0
 
 
+def _revalidate_enrichment(args: argparse.Namespace, settings: Settings) -> int:
+    """Audit active matched products and reset invalid EAN assignments."""
+    db_path = settings.database_path
+    if not db_path.exists():
+        print(f"Database not initialized: {db_path}. Run `init-db` first.")
+        return 1
+
+    with get_connection(db_path) as conn:
+        init_db(conn)
+        report = revalidate_enriched_products(
+            conn,
+            supermarkets=getattr(args, "supermarket", None),
+            dry_run=bool(getattr(args, "dry_run", False)),
+        )
+
+    for finding in report.findings:
+        print(
+            f"  [id={finding.product_id}] ({finding.supermarket_slug}) "
+            f"{finding.product_name} | ean={finding.ean} | "
+            f"ref={finding.reference_name or '-'} | reason={finding.reason} | "
+            f"clear_image={finding.clear_image}"
+        )
+
+    mode = "DRY RUN" if report.dry_run else "PERSISTED"
+    print(
+        f"Enrichment revalidation [{mode}]: checked={report.products_checked}, "
+        f"rejected={report.products_rejected}, images_cleared={report.images_cleared}"
+    )
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build the command-line parser with every supported command."""
     parser = argparse.ArgumentParser(
@@ -482,6 +513,23 @@ def build_parser() -> argparse.ArgumentParser:
         help="Preview matches without writing PNGs or updating the database.",
     )
     pdf_img_parser.set_defaults(handler=_backfill_pdf_images)
+
+    revalidate_parser = subparsers.add_parser(
+        "revalidate-enrichment",
+        help="Revalidate matched products against catalog_reference and reset invalid EANs.",
+    )
+    revalidate_parser.add_argument(
+        "--supermarket",
+        action="append",
+        default=None,
+        help="Restrict revalidation to specific supermarket slug(s).",
+    )
+    revalidate_parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Report invalid matches without modifying the database.",
+    )
+    revalidate_parser.set_defaults(handler=_revalidate_enrichment)
 
     return parser
 
