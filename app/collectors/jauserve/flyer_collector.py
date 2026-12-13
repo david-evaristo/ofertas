@@ -60,6 +60,8 @@ class JauServeFlyerCollector(SupermarketCollector):
     @property
     def supermarket_slug(self) -> str:
         """Store physical flyer offers under the shared `jauserve` supermarket."""
+        # Physical and online offers share the same supermarket row so cross-channel
+        # queries and catalog enrichment can join them while `channel` isolates them.
         return "jauserve"
 
     @property
@@ -126,6 +128,7 @@ class JauServeFlyerCollector(SupermarketCollector):
             and self._supermarket_id is not None
             and self._scrape_run_id is not None
         ):
+            # Commit immediately so raw HTML listings survive mid-run failures.
             ScrapeExtractionRepository(self._conn).insert(extraction)
             self._conn.commit()
         else:
@@ -191,6 +194,8 @@ class JauServeFlyerCollector(SupermarketCollector):
                     self.settings.flyer_storage_dir,
                     supermarket_slug=self.supermarket_slug,
                 )
+                # Slice into overlapping horizontal bands because flyer PDFs are rasterized
+                # full-page images; overlap prevents items near band edges from being cut off.
                 bands = slice_pdf_to_bands(
                     pdf_path,
                     dpi=self.settings.flyer_dpi,
@@ -210,6 +215,7 @@ class JauServeFlyerCollector(SupermarketCollector):
                     campaign_key=item.campaign_key,
                     campaign_title=item.title,
                     html_valid_until=item.html_valid_until,
+                    # Commit after each band so subsequent runs resume only failed/missing bands.
                     on_band_persisted=self._conn.commit if self._conn is not None else None,
                 )
                 merged = merge_band_extractions(
