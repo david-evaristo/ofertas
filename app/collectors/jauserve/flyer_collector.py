@@ -3,6 +3,7 @@
 import hashlib
 import logging
 import sqlite3
+from time import monotonic
 from urllib.parse import urlparse
 
 import httpx
@@ -18,7 +19,6 @@ from app.collectors.jauserve.flyer_parser import (
     filter_enabled_campaigns,
     merged_items_to_raw_offers,
     parse_flyer_listing_html,
-    save_flyer_pdf,
 )
 from app.collectors.registry import registry
 from app.config import Settings
@@ -26,12 +26,19 @@ from app.domain.exceptions import CollectorError
 from app.domain.schemas import RawExtraction, RawOffer
 from app.persistence.repositories import ScrapeExtractionRepository
 from app.processing.flyer_extractor import (
+    BandExtractionSummary,
+    CollectionTelemetry,
     FlyerVisionExtractor,
     GeminiFlyerExtractor,
+    build_campaign_summary,
     extract_flyer_bands_with_cache,
+    log_campaign_pdf_ready,
+    log_campaign_start,
+    log_campaign_summary,
+    log_flyer_discovery,
     merge_band_extractions,
 )
-from app.processing.pdf_slicer import slice_pdf_to_bands
+from app.processing.pdf_slicer import slice_pdf_to_bands, store_flyer_pdf
 
 logger = logging.getLogger(__name__)
 
@@ -167,11 +174,16 @@ class JauServeFlyerCollector(SupermarketCollector):
                 discovered,
                 self.settings.jauserve_enabled_campaigns,
             )
-            logger.info(
-                "Discovered %d flyer(s) at %s; processing %d campaign(s)",
-                len(discovered),
-                listing_url,
-                len(selected),
+            skipped_keys = log_flyer_discovery(
+                logger,
+                listing_url=listing_url,
+                discovered_keys=[item.campaign_key for item in discovered],
+                selected_keys=[item.campaign_key for item in selected],
+            )
+            telemetry = CollectionTelemetry(
+                campaigns_discovered=len(discovered),
+                campaigns_selected=len(selected),
+                campaigns_skipped=skipped_keys,
             )
 
             extractor = self._get_vision_extractor()
@@ -180,23 +192,36 @@ class JauServeFlyerCollector(SupermarketCollector):
             )
             all_offers: list[RawOffer] = []
 
-            for item in selected:
+            for campaign_idx, item in enumerate(selected, start=1):
+                campaign_started = monotonic()
+                log_campaign_start(
+                    logger,
+                    index=campaign_idx,
+                    total=len(selected),
+                    campaign_key=item.campaign_key,
+                    title=item.title,
+                    valid_until=item.html_valid_until,
+                    pdf_url=item.pdf_url,
+                )
                 self.ensure_same_site(item.pdf_url)
                 robots.ensure_allowed(item.pdf_url)
 
+                download_started = monotonic()
                 pdf_resp = await client.get(item.pdf_url)
                 if pdf_resp.status_code >= 400:
                     raise CollectorError(
                         f"Failed to download flyer PDF ({pdf_resp.status_code}): {item.pdf_url}"
                     )
+                download_seconds = monotonic() - download_started
 
-                sha256, pdf_path, size_bytes = save_flyer_pdf(
+                sha256, pdf_path, size_bytes, pdf_cached = store_flyer_pdf(
                     pdf_resp.content,
                     self.settings.flyer_storage_dir,
                     supermarket_slug=self.supermarket_slug,
                 )
                 # Slice into overlapping horizontal bands because flyer PDFs are rasterized
                 # full-page images; overlap prevents items near band edges from being cut off.
+                slice_started = monotonic()
                 bands = slice_pdf_to_bands(
                     pdf_path,
                     dpi=self.settings.flyer_dpi,
@@ -206,6 +231,20 @@ class JauServeFlyerCollector(SupermarketCollector):
                     image_format=self.settings.flyer_image_format,
                     jpeg_quality=self.settings.flyer_jpeg_quality,
                 )
+                slice_seconds = monotonic() - slice_started
+                page_count = log_campaign_pdf_ready(
+                    logger,
+                    campaign_key=item.campaign_key,
+                    sha256=sha256,
+                    size_bytes=size_bytes,
+                    pdf_cached=pdf_cached,
+                    bands=bands,
+                    dpi=self.settings.flyer_dpi,
+                    image_format=self.settings.flyer_image_format,
+                    download_seconds=download_seconds,
+                    slice_seconds=slice_seconds,
+                )
+                band_summaries: list[BandExtractionSummary] = []
                 # Invoke the vision model (Gemini) only for uncached or failed bands;
                 # previously succeeded bands are reused from `scrape_extractions`.
                 band_results = await extract_flyer_bands_with_cache(
@@ -223,6 +262,7 @@ class JauServeFlyerCollector(SupermarketCollector):
                     html_valid_until=item.html_valid_until,
                     # Commit after each band so subsequent runs resume only failed/missing bands.
                     on_band_persisted=self._conn.commit if self._conn is not None else None,
+                    on_summary=band_summaries.append,
                 )
                 merged = merge_band_extractions(
                     band_results,
@@ -235,13 +275,31 @@ class JauServeFlyerCollector(SupermarketCollector):
                     listing_item=item,
                     sao_carlos_stores=self.settings.jauserve_store_numbers,
                 )
+                summary = build_campaign_summary(
+                    campaign_key=item.campaign_key,
+                    title=item.title,
+                    pdf_sha256=sha256,
+                    pdf_size_bytes=size_bytes,
+                    pdf_cached=pdf_cached,
+                    page_count=page_count,
+                    band_summary=band_summaries[0],
+                    merged_items=merged,
+                    offers=offers,
+                    elapsed_seconds=monotonic() - campaign_started,
+                )
+                log_campaign_summary(logger, summary)
+                telemetry.campaigns.append(summary)
                 all_offers.extend(offers)
 
-            cleanup_expired_flyers(
+            removed_pdfs = cleanup_expired_flyers(
                 self.settings.flyer_storage_dir,
                 self.settings.flyer_retention_days,
                 supermarket_slug=self.supermarket_slug,
             )
+            telemetry.expired_pdfs_removed = removed_pdfs
+            if removed_pdfs:
+                logger.info("Removed %d expired flyer PDF(s) from cache", removed_pdfs)
+            self.telemetry = telemetry
             return all_offers
         finally:
             if owns_client:

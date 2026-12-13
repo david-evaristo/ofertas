@@ -42,7 +42,11 @@ def conn() -> Iterator[sqlite3.Connection]:
 @pytest.fixture
 def settings(tmp_path: Path) -> Settings:
     """Provide settings pointing at an isolated database file."""
-    return Settings(_env_file=None, database_path=tmp_path / "offers.db")  # type: ignore[call-arg]
+    return Settings(
+        _env_file=None,  # type: ignore[call-arg]
+        database_path=tmp_path / "offers.db",
+        log_dir=tmp_path / "logs",
+    )
 
 
 @pytest.fixture
@@ -438,7 +442,8 @@ def test_cli_collect_json_prints_single_line(
     captured = capsys.readouterr()
     lines = captured.out.strip().splitlines()
     assert len(lines) == 1
-    assert json.loads(lines[0]) == {
+    payload = json.loads(lines[0])
+    assert {
         "slug": "savegnago",
         "status": "success",
         "items_found": 312,
@@ -447,7 +452,8 @@ def test_cli_collect_json_prints_single_line(
         "items_deactivated": 1,
         "parse_errors": 3,
         "run_id": 42,
-    }
+    }.items() <= payload.items()
+    assert payload["log_file"] is not None
     assert "Collection command started" not in captured.out
     assert "Collection command started" in captured.err
 

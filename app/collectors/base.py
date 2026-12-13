@@ -3,7 +3,7 @@
 import logging
 import sqlite3
 from abc import ABC, abstractmethod
-from typing import ClassVar
+from typing import TYPE_CHECKING, ClassVar
 from urllib.parse import urljoin, urlparse
 
 from protego import Protego
@@ -11,6 +11,9 @@ from protego import Protego
 from app.config import Settings, get_settings
 from app.domain.exceptions import CollectorError, RobotsDisallowedError
 from app.domain.schemas import RawExtraction, RawOffer
+
+if TYPE_CHECKING:
+    from app.processing.flyer_extractor import CollectionTelemetry
 
 logger = logging.getLogger(__name__)
 
@@ -60,6 +63,7 @@ class SupermarketCollector(ABC):
         self.settings = settings or get_settings()
         self.complete = True
         self.extractions: list[RawExtraction] = []
+        self.telemetry: CollectionTelemetry | None = None
 
     @property
     def supermarket_slug(self) -> str:
