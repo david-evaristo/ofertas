@@ -21,8 +21,9 @@ from app.logging_config import (
 from app.persistence.database import get_connection, init_db
 from app.persistence.repositories import ScrapeRunRepository
 from app.services.catalog_stats import catalog_counts
+from app.services.enrichment import enrich_active_products
 from app.services.ingestion import run_collection
-from app.services.matching import ALL_MATCH_LEVELS, MatchLevel, rebuild_comparisons
+from app.services.standardization import standardize_active_products
 
 logger = logging.getLogger(__name__)
 
@@ -172,68 +173,57 @@ def _status(args: argparse.Namespace, settings: Settings) -> int:
     return 0
 
 
-def _parse_match_levels(raw: str | None) -> tuple[MatchLevel, ...] | None:
-    """Parse comma-separated match levels, returning None for all levels."""
-    if not raw or not raw.strip():
-        return None
-    valid = set(ALL_MATCH_LEVELS)
-    parsed: list[MatchLevel] = []
-    for part in raw.split(","):
-        token = part.strip().lower()
-        if not token:
-            continue
-        if token not in valid:
-            raise OffersError(
-                f"Invalid match level {token!r}; expected one of: {', '.join(ALL_MATCH_LEVELS)}"
-            )
-        if token not in parsed:
-            parsed.append(token)  # type: ignore[arg-type]
-    return tuple(parsed) or None
-
-
-def _match(args: argparse.Namespace, settings: Settings) -> int:
-    """Normalize active products and rebuild cross-supermarket comparison groups."""
+def _enrich(args: argparse.Namespace, settings: Settings) -> int:
+    """Enrich active products missing EAN or image_url via local DB and Open Food Facts."""
     db_path = settings.database_path
     if not db_path.exists():
         print(f"Database not initialized: {db_path}. Run `init-db` first.")
         return 1
 
-    only_ean = bool(getattr(args, "only_ean", False))
-    skip_ean = bool(getattr(args, "skip_ean", False))
-    levels = _parse_match_levels(getattr(args, "levels", None))
-    supermarkets = getattr(args, "supermarket", None)
-
     with get_connection(db_path) as conn:
         init_db(conn)
-        report = rebuild_comparisons(
+        report = enrich_active_products(
             conn,
             settings,
-            use_llm=not bool(getattr(args, "no_llm", False)),
+            supermarkets=getattr(args, "supermarket", None),
+            use_openfoodfacts=not bool(getattr(args, "local_only", False)),
+            retry_not_found=bool(getattr(args, "retry_not_found", False)),
             dry_run=bool(getattr(args, "dry_run", False)),
-            enrich_ean=not skip_ean,
-            normalize=not only_ean,
-            build_groups=not only_ean,
-            levels=levels,
-            supermarkets=supermarkets,
         )
 
     mode = "DRY RUN" if report.dry_run else "PERSISTED"
     print(
-        f"Comparison match [{mode}]: products={report.products_total}, "
-        f"eans_backfilled={report.eans_backfilled}, cache_hits={report.cache_hits}, "
-        f"llm={report.llm_normalized}, deterministic={report.deterministic_normalized}"
+        f"Enrichment [{mode}]: checked={report.active_products_checked}, "
+        f"eans_local={report.eans_added_local}, eans_off={report.eans_added_remote}, "
+        f"images={report.images_added}, not_found={report.not_found}, "
+        f"ambiguous={report.ambiguous}, skipped_no_brand={report.skipped_no_brand}"
     )
-    print(
-        f"Groups: exact={report.exact_groups}, same_brand={report.same_brand_groups}, "
-        f"equivalent={report.equivalent_groups}"
-    )
-    limit = int(getattr(args, "limit", 25) or 25)
-    for group in report.previews[:limit]:
-        members = " | ".join(group.member_names)
-        print(
-            f"  [{group.match_level}:{group.match_source}] {group.display_name} "
-            f"(unit={group.base_unit or '-'}, score={group.match_score:.2f}) -> {members}"
+    return 0
+
+
+def _standardize(args: argparse.Namespace, settings: Settings) -> int:
+    """Standardize active products into canonical names, brands, categories, and measures."""
+    db_path = settings.database_path
+    if not db_path.exists():
+        print(f"Database not initialized: {db_path}. Run `init-db` first.")
+        return 1
+
+    with get_connection(db_path) as conn:
+        init_db(conn)
+        report = standardize_active_products(
+            conn,
+            settings,
+            supermarkets=getattr(args, "supermarket", None),
+            use_llm=not bool(getattr(args, "no_llm", False)),
+            dry_run=bool(getattr(args, "dry_run", False)),
         )
+
+    mode = "DRY RUN" if report.dry_run else "PERSISTED"
+    print(
+        f"Standardization [{mode}]: products={report.products_total}, "
+        f"cache_hits={report.cache_hits}, llm={report.llm_normalized}, "
+        f"deterministic={report.deterministic_normalized}"
+    )
     return 0
 
 
@@ -264,47 +254,52 @@ def build_parser() -> argparse.ArgumentParser:
     )
     status_parser.set_defaults(handler=_status)
 
-    match_parser = subparsers.add_parser(
-        "match", help="Normalize active products and build comparison groups."
+    enrich_parser = subparsers.add_parser(
+        "enrich", help="Enrich active products missing EAN or image URL."
     )
-    match_parser.add_argument(
-        "--dry-run",
-        action="store_true",
-        help="Preview groups without writing to the database.",
-    )
-    match_parser.add_argument(
-        "--no-llm",
-        action="store_true",
-        help="Use deterministic normalization without calling Gemini.",
-    )
-    match_parser.add_argument(
-        "--skip-ean",
-        action="store_true",
-        help="Skip cross-supermarket EAN backfill.",
-    )
-    match_parser.add_argument(
-        "--only-ean",
-        action="store_true",
-        help="Only backfill missing EANs without normalizing or rebuilding groups.",
-    )
-    match_parser.add_argument(
-        "--levels",
-        default=None,
-        help="Comma-separated levels to build: exact,same_brand,equivalent.",
-    )
-    match_parser.add_argument(
+    enrich_parser.add_argument(
         "--supermarket",
         action="append",
         default=None,
-        help="Restrict enrichment and comparison to specific supermarket slug(s).",
+        help="Restrict enrichment to specific supermarket slug(s).",
     )
-    match_parser.add_argument(
-        "--limit",
-        type=int,
-        default=25,
-        help="Maximum number of group previews to print.",
+    enrich_parser.add_argument(
+        "--local-only",
+        action="store_true",
+        help="Only cross-reference the local database without calling Open Food Facts.",
     )
-    match_parser.set_defaults(handler=_match)
+    enrich_parser.add_argument(
+        "--retry-not-found",
+        action="store_true",
+        help="Re-attempt enrichment for products previously marked not_found/ambiguous.",
+    )
+    enrich_parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Preview enrichment counts without writing to the database.",
+    )
+    enrich_parser.set_defaults(handler=_enrich)
+
+    standardize_parser = subparsers.add_parser(
+        "standardize", help="Standardize active products for dynamic comparison."
+    )
+    standardize_parser.add_argument(
+        "--supermarket",
+        action="append",
+        default=None,
+        help="Restrict standardization to specific supermarket slug(s).",
+    )
+    standardize_parser.add_argument(
+        "--no-llm",
+        action="store_true",
+        help="Use deterministic standardization without calling Gemini.",
+    )
+    standardize_parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Preview standardization counts without writing to the database.",
+    )
+    standardize_parser.set_defaults(handler=_standardize)
 
     return parser
 
