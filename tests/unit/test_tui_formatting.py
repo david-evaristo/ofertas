@@ -128,3 +128,31 @@ def test_summary_marks_stale_running_run_as_interrupted() -> None:
     assert "rodando" not in stale
     assert "rodando" in active
     assert "interrompida" not in active
+
+
+def test_summary_renders_coverage_and_sitemap_cache_age() -> None:
+    """Summary markup should include EAN, image, standardization, and cache age."""
+    overview = SupermarketOverview(
+        slug="savegnago",
+        name="Savegnago",
+        stores=1,
+        categories=2,
+        products=10,
+        active_offers=10,
+        last_run=None,
+        active_products=10,
+        active_with_ean=5,
+        active_with_image=8,
+        active_standardized=4,
+        catalog_reference_count=398,
+    )
+    rendered = summary_markup(
+        overview,
+        Path("data/offers.db"),
+        sitemap_cache_age_seconds=7200.0,
+    )
+    assert "5/10 (50%)" in rendered
+    assert "8/10 (80%)" in rendered
+    assert "4/10 (40%)" in rendered
+    assert "398" in rendered
+    assert "2h" in rendered

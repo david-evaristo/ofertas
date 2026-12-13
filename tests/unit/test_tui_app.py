@@ -208,7 +208,7 @@ async def test_enter_collects_only_the_highlighted_supermarket(
         await pilot.press("enter")
         await _settle(pilot, lambda: not app._collecting and bool(runner.calls))
 
-        assert runner.calls == ["jauserve"]
+        assert runner.calls == ["jauserve-physical"]
 
 
 async def test_log_panel_renders_streamed_lines(
@@ -231,7 +231,7 @@ async def test_log_panel_renders_streamed_lines(
 
         assert "Pronto." in text
         assert "Persisted 1/1" in text
-        assert "▶ jauserve" in text
+        assert "▶ jauserve-physical" in text
         assert "[bold" not in text
         assert "[#7BFCFF]" not in text
 
@@ -239,7 +239,7 @@ async def test_log_panel_renders_streamed_lines(
 async def test_collect_all_runs_every_slug_in_order(
     tui_app_factory: Callable[[FakeRunner], OfertasTui],
 ) -> None:
-    """Collect every registered supermarket in sequence with `a`."""
+    """Collect every registered physical flyer collector in sequence with `a`."""
     runner = FakeRunner()
     app = tui_app_factory(runner)
 
@@ -247,14 +247,11 @@ async def test_collect_all_runs_every_slug_in_order(
         await pilot.pause()
 
         await pilot.press("a")
-        await _settle(pilot, lambda: not app._collecting and len(runner.calls) == 6)
+        await _settle(pilot, lambda: not app._collecting and len(runner.calls) == 3)
 
         assert runner.calls == [
-            "jauserve",
             "jauserve-physical",
-            "savegnago",
             "savegnago-physical",
-            "supertonin",
             "supertonin-physical",
         ]
 
@@ -293,13 +290,14 @@ async def test_actions_are_disabled_while_collecting(
         assert app._collecting is True
         assert app.query_one(CollectionMenu).disabled is True
         assert app.query_one("#collect", Button).disabled is True
-        assert app.query_one("#collect-all", Button).disabled is True
+        assert app.query_one("#enrich", Button).disabled is True
+        assert app.query_one("#standardize", Button).disabled is True
         assert app.query_one("#cancel", Button).disabled is False
 
         await pilot.press("a")
         await pilot.press("r")
         await pilot.pause(0.1)
-        assert runner.calls == ["jauserve"]
+        assert runner.calls == ["jauserve-physical"]
 
         await pilot.press("escape")
         await _settle(pilot, lambda: not app._collecting)
@@ -347,7 +345,7 @@ async def test_cancel_button_stops_the_running_collection(
         await _settle(pilot, lambda: not app._collecting)
 
         assert runner.stopped is True
-        assert runner.calls == ["jauserve"]
+        assert runner.calls == ["jauserve-physical"]
 
 
 async def test_narrow_terminal_stacks_the_panels(
@@ -412,3 +410,45 @@ async def test_on_mount_reconnects_running_service_and_can_stop_it(
             assert not (state_dir / "api.json").exists()
     finally:
         starter.stop(grace=1.0)
+
+
+async def test_tui_enrich_and_standardize_buttons(
+    tui_app_factory: Callable[[FakeRunner], OfertasTui],
+) -> None:
+    """Run Enrich and Standardize directly from the TUI buttons and log summaries."""
+    runner = FakeRunner()
+    app = tui_app_factory(runner)
+
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        await pilot.click("#enrich")
+        await _settle(pilot, lambda: not app._collecting)
+
+        await pilot.click("#standardize")
+        await _settle(pilot, lambda: not app._collecting)
+
+        log_text = "\n".join(str(line) for line in app.query_one(CollectionLog).lines)
+        assert "Enriquecimento concluído:" in log_text
+        assert "Padronização concluída:" in log_text
+
+
+async def test_tui_catalog_sync_buttons_and_log_shortcuts(
+    tui_app_factory: Callable[[FakeRunner], OfertasTui],
+) -> None:
+    """Verify new buttons exist and `v`/`l` shortcuts toggle service logs and clear log."""
+    runner = FakeRunner()
+    app = tui_app_factory(runner)
+
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        assert app.query_one("#sync-catalog", Button) is not None
+        assert app.query_one("#pipeline", Button) is not None
+
+        await pilot.press("v")
+        assert app._show_service_logs is False
+        await pilot.press("v")
+        assert app._show_service_logs is True
+
+        assert len(app.query_one(CollectionLog).lines) > 0
+        await pilot.press("l")
+        assert len(app.query_one(CollectionLog).lines) == 0

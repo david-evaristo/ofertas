@@ -20,8 +20,15 @@ from app.logging_config import (
 )
 from app.persistence.database import get_connection, init_db
 from app.persistence.repositories import ScrapeRunRepository
+from app.services.catalog_migration import (
+    backfill_products_from_reference,
+    import_reference_catalog,
+)
 from app.services.catalog_stats import catalog_counts
+from app.services.enrichment import enrich_active_products
 from app.services.ingestion import run_collection
+from app.services.savegnago_catalog_sync import sync_savegnago_catalog
+from app.services.standardization import standardize_active_products
 
 logger = logging.getLogger(__name__)
 
@@ -171,6 +178,131 @@ def _status(args: argparse.Namespace, settings: Settings) -> int:
     return 0
 
 
+def _enrich(args: argparse.Namespace, settings: Settings) -> int:
+    """Enrich active products missing EAN or image_url via local DB and Open Food Facts."""
+    db_path = settings.database_path
+    if not db_path.exists():
+        print(f"Database not initialized: {db_path}. Run `init-db` first.")
+        return 1
+
+    with get_connection(db_path) as conn:
+        init_db(conn)
+        report = enrich_active_products(
+            conn,
+            settings,
+            supermarkets=getattr(args, "supermarket", None),
+            use_openfoodfacts=not bool(getattr(args, "local_only", False)),
+            use_sitemap=bool(getattr(args, "use_sitemap", False)),
+            retry_not_found=bool(getattr(args, "retry_not_found", False)),
+            dry_run=bool(getattr(args, "dry_run", False)),
+        )
+
+    mode = "DRY RUN" if report.dry_run else "PERSISTED"
+    print(
+        f"Enrichment [{mode}]: checked={report.active_products_checked}, "
+        f"eans_local={report.eans_added_local}, eans_off={report.eans_added_remote}, "
+        f"images={report.images_added}, not_found={report.not_found}, "
+        f"ambiguous={report.ambiguous}, skipped_no_brand={report.skipped_no_brand}"
+    )
+    return 0
+
+
+def _standardize(args: argparse.Namespace, settings: Settings) -> int:
+    """Standardize active products into canonical names, brands, categories, and measures."""
+    db_path = settings.database_path
+    if not db_path.exists():
+        print(f"Database not initialized: {db_path}. Run `init-db` first.")
+        return 1
+
+    with get_connection(db_path) as conn:
+        init_db(conn)
+        report = standardize_active_products(
+            conn,
+            settings,
+            supermarkets=getattr(args, "supermarket", None),
+            use_llm=not bool(getattr(args, "no_llm", False)),
+            dry_run=bool(getattr(args, "dry_run", False)),
+        )
+
+    mode = "DRY RUN" if report.dry_run else "PERSISTED"
+    print(
+        f"Standardization [{mode}]: products={report.products_total}, "
+        f"cache_hits={report.cache_hits}, llm={report.llm_normalized}, "
+        f"deterministic={report.deterministic_normalized}"
+    )
+    return 0
+
+
+def _import_reference(args: argparse.Namespace, settings: Settings) -> int:
+    """Import external catalog metadata into `catalog_reference` and backfill products."""
+    db_path = settings.database_path
+    source_db = Path(args.source_db)
+    dry_run = bool(getattr(args, "dry_run", False))
+    skip_backfill = bool(getattr(args, "skip_backfill", False))
+    allow_rep_img = not bool(getattr(args, "no_representative_image", False))
+
+    with get_connection(db_path) as conn:
+        init_db(conn)
+        import_report = import_reference_catalog(
+            conn,
+            source_db,
+            dry_run=dry_run,
+        )
+        mode = "DRY RUN" if dry_run else "PERSISTED"
+        print(
+            f"Import reference [{mode}]: read={import_report.source_rows_read}, "
+            f"upserted={import_report.reference_upserted}, "
+            f"skipped={import_report.skipped_without_metadata}"
+        )
+        if not skip_backfill:
+            backfill_report = backfill_products_from_reference(
+                conn,
+                supermarkets=getattr(args, "supermarket", None),
+                allow_representative_image=allow_rep_img,
+                dry_run=dry_run,
+            )
+            print(
+                f"Backfill [{mode}]: checked={backfill_report.products_checked}, "
+                f"eans_added={backfill_report.eans_added}, "
+                f"images_added={backfill_report.images_added}, "
+                f"exact_ean={backfill_report.matched_exact_ean}, "
+                f"strict_ean={backfill_report.matched_strict_ean}, "
+                f"rep_image={backfill_report.matched_representative_image}"
+            )
+    return 0
+
+
+def _sync_catalog(args: argparse.Namespace, settings: Settings) -> int:
+    """Synchronize `catalog_reference` from official sitemaps and backfill products."""
+    slug = str(args.slug).strip().lower()
+    if slug != "savegnago":
+        print(f"Unsupported catalog sync supermarket: {slug} (supported: savegnago)")
+        return 1
+
+    with get_connection(settings.database_path) as conn:
+        init_db(conn)
+        report = asyncio.run(
+            sync_savegnago_catalog(
+                conn,
+                settings,
+                limit=getattr(args, "limit", None),
+                refresh_sitemap=bool(getattr(args, "refresh_sitemap", False)),
+                dry_run=bool(getattr(args, "dry_run", False)),
+            )
+        )
+
+    mode = "DRY RUN" if report.dry_run else "PERSISTED"
+    print(
+        f"Catalog sync [{mode}] ({slug}): sitemap_urls={report.sitemap_urls_loaded}, "
+        f"checked={report.products_checked}, matched={report.sitemap_matched}, "
+        f"ambiguous={report.sitemap_ambiguous}, not_found={report.sitemap_not_found}, "
+        f"already_known={report.already_in_reference}, fetched={report.pdp_fetched}, "
+        f"failed={report.pdp_failed}, reference_upserted={report.reference_upserted}, "
+        f"products_updated={report.products_updated}"
+    )
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build the command-line parser with every supported command."""
     parser = argparse.ArgumentParser(
@@ -197,6 +329,115 @@ def build_parser() -> argparse.ArgumentParser:
         "status", help="Show catalog totals and recent scrape runs."
     )
     status_parser.set_defaults(handler=_status)
+
+    enrich_parser = subparsers.add_parser(
+        "enrich", help="Enrich active products missing EAN or image URL."
+    )
+    enrich_parser.add_argument(
+        "--supermarket",
+        action="append",
+        default=None,
+        help="Restrict enrichment to specific supermarket slug(s).",
+    )
+    enrich_parser.add_argument(
+        "--local-only",
+        action="store_true",
+        help="Only cross-reference the local database without calling Open Food Facts.",
+    )
+    enrich_parser.add_argument(
+        "--use-sitemap",
+        action="store_true",
+        help="Sync Savegnago sitemaps/PDPs into catalog_reference before enrichment.",
+    )
+    enrich_parser.add_argument(
+        "--retry-not-found",
+        action="store_true",
+        help="Re-attempt enrichment for products previously marked not_found/ambiguous.",
+    )
+    enrich_parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Preview enrichment counts without writing to the database.",
+    )
+    enrich_parser.set_defaults(handler=_enrich)
+
+    standardize_parser = subparsers.add_parser(
+        "standardize", help="Standardize active products for dynamic comparison."
+    )
+    standardize_parser.add_argument(
+        "--supermarket",
+        action="append",
+        default=None,
+        help="Restrict standardization to specific supermarket slug(s).",
+    )
+    standardize_parser.add_argument(
+        "--no-llm",
+        action="store_true",
+        help="Use deterministic standardization without calling Gemini.",
+    )
+    standardize_parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Preview standardization counts without writing to the database.",
+    )
+    standardize_parser.set_defaults(handler=_standardize)
+
+    import_ref_parser = subparsers.add_parser(
+        "import-reference",
+        help="Import EAN and image metadata from an external SQLite database.",
+    )
+    import_ref_parser.add_argument(
+        "source_db",
+        help="Path to the source SQLite database (e.g. data/offers-extracao-site.db).",
+    )
+    import_ref_parser.add_argument(
+        "--supermarket",
+        action="append",
+        default=None,
+        help="Restrict backfill to specific supermarket slug(s).",
+    )
+    import_ref_parser.add_argument(
+        "--skip-backfill",
+        action="store_true",
+        help="Only import into catalog_reference without updating products.",
+    )
+    import_ref_parser.add_argument(
+        "--no-representative-image",
+        action="store_true",
+        help="Disable representative image fallback for multi-flavor branded items.",
+    )
+    import_ref_parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Preview import and backfill counts without writing to the database.",
+    )
+    import_ref_parser.set_defaults(handler=_import_reference)
+
+    sync_catalog_parser = subparsers.add_parser(
+        "sync-catalog",
+        help="Sync product metadata from official sitemaps into catalog_reference.",
+    )
+    sync_catalog_parser.add_argument(
+        "slug",
+        help="Supermarket slug to synchronize (currently: savegnago).",
+    )
+    sync_catalog_parser.add_argument(
+        "--limit",
+        type=int,
+        default=None,
+        help="Maximum number of PDP pages to fetch in this run.",
+    )
+    sync_catalog_parser.add_argument(
+        "--refresh-sitemap",
+        action="store_true",
+        help="Ignore cached sitemap URLs and fetch them again.",
+    )
+    sync_catalog_parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Match against sitemaps without fetching PDPs or writing to the database.",
+    )
+    sync_catalog_parser.set_defaults(handler=_sync_catalog)
 
     return parser
 

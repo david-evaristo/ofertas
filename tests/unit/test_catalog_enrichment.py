@@ -14,6 +14,7 @@ from app.persistence.repositories import (
 )
 from app.processing.catalog_enrichment import (
     CatalogMetadata,
+    enrich_missing_eans_in_db,
     enrich_offers_from_online_catalog,
     load_online_catalog_metadata,
 )
@@ -172,3 +173,77 @@ def test_load_online_catalog_metadata_filters_to_online_channel(conn: sqlite3.Co
 
     catalog = load_online_catalog_metadata(conn, sm_id)
     assert [entry.name for entry in catalog] == ["Online Milk 1L"]
+
+
+def test_load_online_catalog_metadata_across_all_supermarkets_and_backfill(
+    conn: sqlite3.Connection,
+) -> None:
+    """Share known EANs across supermarkets when cross-supermarket backfill runs."""
+    sm_a = SupermarketRepository(conn).upsert(
+        "savegnago", "Savegnago", "https://www.savegnago.com.br", "Sao Carlos"
+    )
+    sm_b = SupermarketRepository(conn).upsert(
+        "jauserve", "Jau Serve", "https://www.jauserve.com.br", "Sao Carlos"
+    )
+    store_a = StoreRepository(conn).upsert(sm_a, "13563-150", "Savegnago SC", "Sao Carlos")
+    store_b = StoreRepository(conn).upsert(sm_b, "13560-190", "Jau Serve SC", "Sao Carlos")
+    run_a = ScrapeRunRepository(conn).start(sm_a, store_a)
+    run_b = ScrapeRunRepository(conn).start(sm_b, store_b)
+
+    ingest_raw_offers(
+        conn,
+        [
+            RawOffer(
+                supermarket_slug="savegnago",
+                store_region_key="13563-150",
+                channel="online",
+                external_id="sg-1",
+                ean="7891000100103",
+                name="Nescau Achocolatado 900g",
+                brand="Nescau",
+                unit="900g",
+                raw_current_price="24.90",
+                source_url="https://www.savegnago.com.br/p/1",
+            )
+        ],
+        supermarket_slug="savegnago",
+        store_region_key="13563-150",
+        supermarket_id=sm_a,
+        store_id=store_a,
+        run_id=run_a,
+        default_channel="online",
+    )
+    ingest_raw_offers(
+        conn,
+        [
+            RawOffer(
+                supermarket_slug="jauserve",
+                store_region_key="13560-190",
+                channel="physical",
+                name="Achocolatado Nescau 900g",
+                brand="Nescau",
+                unit="900g",
+                raw_current_price="23.99",
+                source_url="https://www.jauserve.com.br/flyer.pdf",
+            )
+        ],
+        supermarket_slug="jauserve",
+        store_region_key="13560-190",
+        supermarket_id=sm_b,
+        store_id=store_b,
+        run_id=run_b,
+        default_channel="physical",
+    )
+    conn.commit()
+
+    all_catalog = load_online_catalog_metadata(conn, sm_b, include_all_supermarkets=True)
+    assert len(all_catalog) == 1
+    assert all_catalog[0].ean == "7891000100103"
+
+    updated = enrich_missing_eans_in_db(conn)
+    assert updated == 1
+    row = conn.execute(
+        "SELECT ean FROM products WHERE supermarket_id = ?",
+        (sm_b,),
+    ).fetchone()
+    assert row["ean"] == "7891000100103"

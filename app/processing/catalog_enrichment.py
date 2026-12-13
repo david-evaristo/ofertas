@@ -1,11 +1,14 @@
-"""Deterministic enrichment of physical flyer offers from online catalog metadata."""
+"""Deterministic enrichment of flyer offers and products from catalog metadata."""
 
 import re
 import sqlite3
 from collections.abc import Sequence
 from dataclasses import dataclass
+from decimal import Decimal
+from typing import Literal
 
 from app.domain.schemas import RawOffer
+from app.processing.measures import BaseUnit, extract_measure, normalize_measure_pair
 from app.processing.normalizer import _normalize_key_part, make_dedup_key
 
 _MEASURE_RE = re.compile(
@@ -15,45 +18,145 @@ _MEASURE_RE = re.compile(
 _STOP_TOKENS = frozenset(
     {"a", "com", "da", "das", "de", "do", "dos", "e", "em", "o", "para", "sem"}
 )
+_PACKAGING_NOISE_TOKENS = frozenset(
+    {
+        "aprox",
+        "bandeja",
+        "bd",
+        "caixa",
+        "cartucho",
+        "cry",
+        "cx",
+        "display",
+        "dp",
+        "emb",
+        "embalagem",
+        "fd",
+        "frasco",
+        "galao",
+        "garrafa",
+        "gr",
+        "kg",
+        "lata",
+        "latinha",
+        "ln",
+        "lt",
+        "ml",
+        "pack",
+        "pacote",
+        "pc",
+        "pct",
+        "peca",
+        "pet",
+        "pote",
+        "refil",
+        "sache",
+        "squeeze",
+        "tp",
+        "tubo",
+        "un",
+        "und",
+        "unid",
+        "unidade",
+        "unidades",
+        "vidro",
+        "vp",
+    }
+)
+_MULTI_FLAVOR_TOKENS = frozenset(
+    {
+        "fragrancias",
+        "sabor",
+        "sabores",
+        "sortido",
+        "sortidos",
+        "tipos",
+        "variados",
+        "versoes",
+    }
+)
+_VARIANT_GUARD_TOKENS = frozenset(
+    {
+        "bolinha",
+        "branco",
+        "brut",
+        "carioca",
+        "defumada",
+        "defumado",
+        "descafeinado",
+        "desnatado",
+        "diet",
+        "diurno",
+        "extra",
+        "forte",
+        "integral",
+        "intenso",
+        "lactose",
+        "light",
+        "moscatel",
+        "noturno",
+        "picante",
+        "preto",
+        "recheada",
+        "recheado",
+        "rosa",
+        "rose",
+        "seco",
+        "sem",
+        "semidesnatado",
+        "suave",
+        "tinto",
+        "verde",
+        "vermelho",
+        "zero",
+    }
+)
+_PREFERRED_IMAGE_TOKENS = frozenset({"tradicional", "original", "classico", "classica"})
 
 
 @dataclass(frozen=True)
 class CatalogMetadata:
-    """Existing online catalog metadata used to enrich physical flyer offers."""
+    """Existing online or reference catalog metadata used to enrich products."""
 
     name: str
     brand: str | None
     dedup_key: str
     ean: str | None
     image_url: str | None
+    supermarket_id: int | None = None
+    supermarket_slug: str | None = None
+    base_unit: BaseUnit | None = None
+    base_quantity: Decimal | None = None
 
 
-def load_online_catalog_metadata(
-    conn: sqlite3.Connection,
-    supermarket_id: int,
-) -> list[CatalogMetadata]:
-    """Load `ean` and `image_url` metadata from online-channel supermarket products."""
-    rows = conn.execute(
-        """
-        SELECT DISTINCT p.name, p.brand, p.dedup_key, p.ean, p.image_url
-        FROM products p
-        JOIN offers o ON o.product_id = p.id
-        WHERE p.supermarket_id = ?
-          AND o.channel = 'online'
-          AND (p.ean IS NOT NULL OR p.image_url IS NOT NULL)
-        """,
-        (supermarket_id,),
-    ).fetchall()
-    return [
-        CatalogMetadata(
-            name=row["name"],
-            brand=row["brand"],
-            dedup_key=row["dedup_key"],
-            ean=row["ean"],
-            image_url=row["image_url"],
-        )
-        for row in rows
-    ]
+@dataclass(frozen=True)
+class CatalogMatchResult:
+    """Resolved EAN and/or image URL from deterministic catalog matching."""
+
+    ean: str | None
+    image_url: str | None
+    match_type: Literal["exact_ean", "strict_ean", "representative_image"]
+
+
+@dataclass(frozen=True)
+class _IndexedCatalogEntry:
+    """Pre-tokenized catalog row used for fast deterministic matching."""
+
+    entry: CatalogMetadata
+    norm_name: str
+    measure: tuple[BaseUnit, Decimal] | None
+    tokens: set[str]
+    guard_tokens: set[str]
+
+
+@dataclass(frozen=True)
+class CatalogIndex:
+    """Pre-indexed lookup structures built from `CatalogMetadata` entries."""
+
+    by_ean: dict[str, list[CatalogMetadata]]
+    by_dedup_key: dict[str, list[CatalogMetadata]]
+    by_norm_name: dict[str, list[_IndexedCatalogEntry]]
+    entries: list[_IndexedCatalogEntry]
 
 
 def _extract_measure(text: str) -> str | None:
@@ -82,57 +185,485 @@ def _significant_tokens(text: str) -> set[str]:
     }
 
 
+def _clean_match_tokens(name: str, brand: str | None = None) -> set[str]:
+    """Return significant tokens excluding packaging noise and bare numbers."""
+    tokens = _significant_tokens(name)
+    if brand:
+        tokens = tokens | _significant_tokens(brand)
+    return {
+        token
+        for token in tokens
+        if token not in _PACKAGING_NOISE_TOKENS and not token.isdigit()
+    }
+
+
+def _resolve_normalized_measure(
+    name: str,
+    unit: str | None,
+    base_unit: BaseUnit | None = None,
+    base_quantity: Decimal | None = None,
+) -> tuple[BaseUnit, Decimal] | None:
+    """Return a `(base_unit, base_quantity)` tuple from explicit fields or text."""
+    explicit = normalize_measure_pair(base_unit, base_quantity)
+    if explicit is not None:
+        return (explicit.base_unit, explicit.base_quantity)
+    extracted = extract_measure(name, unit or "")
+    if extracted is not None:
+        return (extracted.base_unit, extracted.base_quantity)
+    return None
+
+
+def _measures_compatible(
+    left: tuple[BaseUnit, Decimal] | None,
+    right: tuple[BaseUnit, Decimal] | None,
+) -> bool:
+    """Return True when both measures are absent or match within 3% tolerance."""
+    if left is None or right is None:
+        return left is None and right is None
+    if left[0] != right[0]:
+        return False
+    max_qty = max(left[1], right[1])
+    if max_qty <= 0:
+        return False
+    return abs(left[1] - right[1]) <= (max_qty * Decimal("0.03"))
+
+
+def _same_supermarket(
+    entry: CatalogMetadata,
+    *,
+    supermarket_id: int | None = None,
+    supermarket_slug: str | None = None,
+) -> bool:
+    """Return True when the catalog entry belongs to the target supermarket."""
+    if supermarket_slug and entry.supermarket_slug:
+        return entry.supermarket_slug == supermarket_slug
+    if supermarket_id is not None and entry.supermarket_id is not None:
+        return entry.supermarket_id == supermarket_id
+    return False
+
+
+def build_catalog_index(catalog: Sequence[CatalogMetadata]) -> CatalogIndex:
+    """Build in-memory lookup indexes over a sequence of `CatalogMetadata`."""
+    by_ean: dict[str, list[CatalogMetadata]] = {}
+    by_dedup_key: dict[str, list[CatalogMetadata]] = {}
+    by_norm_name: dict[str, list[_IndexedCatalogEntry]] = {}
+    entries: list[_IndexedCatalogEntry] = []
+
+    for item in catalog:
+        if item.ean:
+            by_ean.setdefault(item.ean, []).append(item)
+        by_dedup_key.setdefault(item.dedup_key, []).append(item)
+
+        norm_name = _normalize_key_part(item.name)
+        measure = _resolve_normalized_measure(
+            item.name,
+            None,
+            item.base_unit,
+            item.base_quantity,
+        )
+        tokens = _clean_match_tokens(item.name, item.brand)
+        indexed = _IndexedCatalogEntry(
+            entry=item,
+            norm_name=norm_name,
+            measure=measure,
+            tokens=tokens,
+            guard_tokens=tokens & _VARIANT_GUARD_TOKENS,
+        )
+        entries.append(indexed)
+        if norm_name:
+            by_norm_name.setdefault(norm_name, []).append(indexed)
+
+    return CatalogIndex(
+        by_ean=by_ean,
+        by_dedup_key=by_dedup_key,
+        by_norm_name=by_norm_name,
+        entries=entries,
+    )
+
+
+def _pick_best_metadata(
+    candidates: Sequence[CatalogMetadata],
+    *,
+    supermarket_id: int | None = None,
+    supermarket_slug: str | None = None,
+    require_image: bool = False,
+) -> CatalogMetadata | None:
+    """Select the highest-priority metadata row, preferring the same supermarket."""
+    pool = [c for c in candidates if c.image_url] if require_image else list(candidates)
+    if not pool:
+        return None
+    return sorted(
+        pool,
+        key=lambda item: (
+            _same_supermarket(
+                item,
+                supermarket_id=supermarket_id,
+                supermarket_slug=supermarket_slug,
+            ),
+            bool(item.image_url),
+            bool(item.ean),
+        ),
+        reverse=True,
+    )[0]
+
+
+def resolve_catalog_match(
+    *,
+    name: str,
+    brand: str | None,
+    unit: str | None,
+    base_unit: BaseUnit | None = None,
+    base_quantity: Decimal | None = None,
+    existing_ean: str | None = None,
+    supermarket_id: int | None = None,
+    supermarket_slug: str | None = None,
+    index: CatalogIndex,
+    allow_representative_image: bool = False,
+) -> CatalogMatchResult | None:
+    """Resolve EAN and/or image URL across exact EAN, strict match, and image fallback."""
+    # Layer 0: Backfill image directly from known EAN.
+    if existing_ean:
+        ean_hits = index.by_ean.get(existing_ean, [])
+        best_img_entry = _pick_best_metadata(
+            ean_hits,
+            supermarket_id=supermarket_id,
+            supermarket_slug=supermarket_slug,
+            require_image=True,
+        )
+        if best_img_entry is not None and best_img_entry.image_url:
+            return CatalogMatchResult(
+                ean=existing_ean,
+                image_url=best_img_entry.image_url,
+                match_type="exact_ean",
+            )
+        return None
+
+    # Layer 1A: Exact dedup_key match when all hits share one EAN (or no EAN conflict).
+    dedup_key = make_dedup_key(name, brand, unit)
+    dedup_hits = index.by_dedup_key.get(dedup_key, [])
+    if dedup_hits:
+        dedup_eans = {hit.ean for hit in dedup_hits if hit.ean}
+        if len(dedup_eans) == 1:
+            best = _pick_best_metadata(
+                dedup_hits,
+                supermarket_id=supermarket_id,
+                supermarket_slug=supermarket_slug,
+            )
+            if best is not None:
+                best_img = _pick_best_metadata(
+                    dedup_hits,
+                    supermarket_id=supermarket_id,
+                    supermarket_slug=supermarket_slug,
+                    require_image=True,
+                )
+                return CatalogMatchResult(
+                    ean=next(iter(dedup_eans)),
+                    image_url=best_img.image_url if best_img else best.image_url,
+                    match_type="strict_ean",
+                )
+
+    target_measure = _resolve_normalized_measure(name, unit, base_unit, base_quantity)
+    raw_tokens = _clean_match_tokens(name, brand)
+    is_multi_flavor = bool(raw_tokens & _MULTI_FLAVOR_TOKENS) or (" ou " in name.lower())
+    target_tokens = raw_tokens - _MULTI_FLAVOR_TOKENS
+    brand_tokens = _clean_match_tokens(brand or "")
+
+    # Layer 1B: Normalized name match with compatible measure.
+    norm_name = _normalize_key_part(name)
+    name_hits = index.by_norm_name.get(norm_name, [])
+    if name_hits:
+        compatible = [
+            item.entry
+            for item in name_hits
+            if target_measure is None or _measures_compatible(target_measure, item.measure)
+        ]
+        comp_eans = {entry.ean for entry in compatible if entry.ean}
+        if len(comp_eans) == 1:
+            best = _pick_best_metadata(
+                compatible,
+                supermarket_id=supermarket_id,
+                supermarket_slug=supermarket_slug,
+            )
+            best_img = _pick_best_metadata(
+                compatible,
+                supermarket_id=supermarket_id,
+                supermarket_slug=supermarket_slug,
+                require_image=True,
+            )
+            return CatalogMatchResult(
+                ean=next(iter(comp_eans)),
+                image_url=best_img.image_url if best_img else (best.image_url if best else None),
+                match_type="strict_ean",
+            )
+
+    if len(target_tokens) < 2:
+        return None
+
+    target_guards = target_tokens & _VARIANT_GUARD_TOKENS
+    scored_candidates: list[tuple[_IndexedCatalogEntry, float, bool, bool]] = []
+    for item in index.entries:
+        if not _measures_compatible(target_measure, item.measure):
+            continue
+        if brand_tokens and not (brand_tokens & item.tokens):
+            continue
+        missing_guards = target_guards - item.guard_tokens
+        if missing_guards:
+            continue
+        extra_guards = bool(item.guard_tokens - target_guards)
+
+        if target_tokens <= item.tokens:
+            score = 1.0
+        else:
+            intersection = len(target_tokens & item.tokens)
+            union = len(target_tokens | item.tokens)
+            if intersection < 2 or union == 0:
+                continue
+            score = intersection / union
+            if score < 0.60:
+                continue
+
+        same_sm = _same_supermarket(
+            item.entry,
+            supermarket_id=supermarket_id,
+            supermarket_slug=supermarket_slug,
+        )
+        scored_candidates.append((item, score, same_sm, extra_guards))
+
+    if not scored_candidates:
+        return None
+
+    # Group strict EAN candidates (no extra variant guard, non-multi-flavor).
+    strict_ean_candidates = [
+        (item, score, same_sm)
+        for item, score, same_sm, extra_guards in scored_candidates
+        if item.entry.ean and not extra_guards
+    ]
+    if not is_multi_flavor and strict_ean_candidates:
+        by_ean: dict[str, tuple[CatalogMetadata, float, bool]] = {}
+        for item, score, same_sm in strict_ean_candidates:
+            assert item.entry.ean is not None
+            prev = by_ean.get(item.entry.ean)
+            if prev is None or (score, same_sm, bool(item.entry.image_url)) > (
+                prev[1],
+                prev[2],
+                bool(prev[0].image_url),
+            ):
+                by_ean[item.entry.ean] = (item.entry, score, same_sm)
+
+        ranked = sorted(
+            by_ean.values(),
+            key=lambda row: (row[1], row[2], bool(row[0].image_url)),
+            reverse=True,
+        )
+        if len(ranked) == 1 or (ranked[0][1] >= 0.70 and (ranked[0][1] - ranked[1][1]) >= 0.15):
+            best_entry = ranked[0][0]
+            assert best_entry.ean is not None
+            same_ean_imgs = [
+                c[0].entry
+                for c in strict_ean_candidates
+                if c[0].entry.ean == best_entry.ean and c[0].entry.image_url
+            ]
+            img_entry = _pick_best_metadata(
+                same_ean_imgs,
+                supermarket_id=supermarket_id,
+                supermarket_slug=supermarket_slug,
+                require_image=True,
+            )
+            return CatalogMatchResult(
+                ean=best_entry.ean,
+                image_url=img_entry.image_url if img_entry else best_entry.image_url,
+                match_type="strict_ean",
+            )
+
+    # Layer 2: Representative image fallback for branded multi-flavor/line items.
+    if allow_representative_image and brand_tokens:
+        image_candidates = [
+            (item, score, same_sm, extra_guards)
+            for item, score, same_sm, extra_guards in scored_candidates
+            if item.entry.image_url
+        ]
+        if image_candidates:
+            best_item = sorted(
+                image_candidates,
+                key=lambda row: (
+                    row[1],
+                    row[2],
+                    not row[3],
+                    bool(row[0].tokens & _PREFERRED_IMAGE_TOKENS),
+                ),
+                reverse=True,
+            )[0][0]
+            return CatalogMatchResult(
+                ean=None,
+                image_url=best_item.entry.image_url,
+                match_type="representative_image",
+            )
+
+    return None
+
+
+def _table_exists(conn: sqlite3.Connection, table_name: str) -> bool:
+    """Return True if a table exists in the connected SQLite database."""
+    row = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+        (table_name,),
+    ).fetchone()
+    return row is not None
+
+
+def load_online_catalog_metadata(
+    conn: sqlite3.Connection,
+    supermarket_id: int | None = None,
+    *,
+    include_all_supermarkets: bool = False,
+) -> list[CatalogMetadata]:
+    """Load `ean` and `image_url` metadata from online products and `catalog_reference`."""
+    supermarket_slug: str | None = None
+    if supermarket_id is not None:
+        sm_row = conn.execute(
+            "SELECT slug FROM supermarkets WHERE id = ?",
+            (supermarket_id,),
+        ).fetchone()
+        if sm_row is not None:
+            supermarket_slug = str(sm_row["slug"])
+
+    if include_all_supermarkets or supermarket_id is None:
+        rows = conn.execute(
+            """
+            SELECT DISTINCT
+                p.supermarket_id,
+                s.slug AS supermarket_slug,
+                p.name,
+                p.brand,
+                p.dedup_key,
+                p.ean,
+                p.image_url,
+                p.base_unit,
+                p.base_quantity
+            FROM products p
+            JOIN supermarkets s ON s.id = p.supermarket_id
+            JOIN offers o ON o.product_id = p.id
+            WHERE o.channel = 'online'
+              AND (p.ean IS NOT NULL OR p.image_url IS NOT NULL)
+            ORDER BY CASE WHEN p.supermarket_id = ? THEN 0 ELSE 1 END, p.id ASC
+            """,
+            (supermarket_id if supermarket_id is not None else -1,),
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            """
+            SELECT DISTINCT
+                p.supermarket_id,
+                s.slug AS supermarket_slug,
+                p.name,
+                p.brand,
+                p.dedup_key,
+                p.ean,
+                p.image_url,
+                p.base_unit,
+                p.base_quantity
+            FROM products p
+            JOIN supermarkets s ON s.id = p.supermarket_id
+            JOIN offers o ON o.product_id = p.id
+            WHERE p.supermarket_id = ?
+              AND o.channel = 'online'
+              AND (p.ean IS NOT NULL OR p.image_url IS NOT NULL)
+            """,
+            (supermarket_id,),
+        ).fetchall()
+
+    results: list[CatalogMetadata] = [
+        CatalogMetadata(
+            name=str(row["name"]),
+            brand=row["brand"],
+            dedup_key=str(row["dedup_key"]),
+            ean=row["ean"],
+            image_url=row["image_url"],
+            supermarket_id=int(row["supermarket_id"]),
+            supermarket_slug=str(row["supermarket_slug"]),
+            base_unit=row["base_unit"],
+            base_quantity=(
+                None if row["base_quantity"] is None else Decimal(str(row["base_quantity"]))
+            ),
+        )
+        for row in rows
+    ]
+
+    if _table_exists(conn, "catalog_reference"):
+        seen_keys = {(item.supermarket_slug, item.dedup_key) for item in results}
+        if include_all_supermarkets or supermarket_slug is None:
+            ref_rows = conn.execute(
+                """
+                SELECT supermarket_slug, name, brand, dedup_key, ean, image_url,
+                       base_unit, base_quantity
+                FROM catalog_reference
+                WHERE ean IS NOT NULL OR image_url IS NOT NULL
+                ORDER BY CASE WHEN supermarket_slug = ? THEN 0 ELSE 1 END, id ASC
+                """,
+                (supermarket_slug or "",),
+            ).fetchall()
+        else:
+            ref_rows = conn.execute(
+                """
+                SELECT supermarket_slug, name, brand, dedup_key, ean, image_url,
+                       base_unit, base_quantity
+                FROM catalog_reference
+                WHERE supermarket_slug = ?
+                  AND (ean IS NOT NULL OR image_url IS NOT NULL)
+                ORDER BY id ASC
+                """,
+                (supermarket_slug,),
+            ).fetchall()
+
+        for row in ref_rows:
+            key = (str(row["supermarket_slug"]), str(row["dedup_key"]))
+            if key in seen_keys:
+                continue
+            seen_keys.add(key)
+            results.append(
+                CatalogMetadata(
+                    name=str(row["name"]),
+                    brand=row["brand"],
+                    dedup_key=str(row["dedup_key"]),
+                    ean=row["ean"],
+                    image_url=row["image_url"],
+                    supermarket_slug=str(row["supermarket_slug"]),
+                    base_unit=row["base_unit"],
+                    base_quantity=(
+                        None
+                        if row["base_quantity"] is None
+                        else Decimal(str(row["base_quantity"]))
+                    ),
+                )
+            )
+
+    return results
+
+
 def _find_unique_match(
     offer: RawOffer,
     *,
-    by_dedup_key: dict[str, CatalogMetadata],
-    by_norm_name: dict[str, list[CatalogMetadata]],
-    indexed_catalog: Sequence[tuple[CatalogMetadata, str | None, set[str]]],
+    index: CatalogIndex,
 ) -> CatalogMetadata | None:
-    """Return a single unambiguous catalog match for `offer`, or None."""
-    dedup_key = make_dedup_key(offer.name, offer.brand, offer.unit)
-    exact_dedup = by_dedup_key.get(dedup_key)
-    if exact_dedup is not None:
-        return exact_dedup
-
-    offer_measure = _extract_measure(f"{offer.name} {offer.unit or ''}")
-    norm_name = _normalize_key_part(offer.name)
-    name_candidates = by_norm_name.get(norm_name, [])
-    if name_candidates:
-        same_measure = [
-            cand
-            for cand in name_candidates
-            if offer_measure is None or _extract_measure(cand.name) == offer_measure
-        ]
-        if len(same_measure) == 1:
-            return same_measure[0]
-
-    offer_tokens = _significant_tokens(offer.name)
-    if offer.brand:
-        offer_tokens = offer_tokens | _significant_tokens(offer.brand)
-    if len(offer_tokens) < 2:
+    """Return a single unambiguous strict catalog match for `offer`, or None."""
+    result = resolve_catalog_match(
+        name=offer.name,
+        brand=offer.brand,
+        unit=offer.unit,
+        supermarket_slug=offer.supermarket_slug,
+        index=index,
+        allow_representative_image=False,
+    )
+    if result is None:
         return None
-
-    subset_matches: list[CatalogMetadata] = []
-    overlap_matches: list[CatalogMetadata] = []
-    for cand, cand_measure, cand_tokens in indexed_catalog:
-        if offer_measure is not None and cand_measure != offer_measure:
-            continue
-        if not cand_tokens:
-            continue
-        if offer_tokens <= cand_tokens:
-            subset_matches.append(cand)
-        else:
-            intersection = len(offer_tokens & cand_tokens)
-            union = len(offer_tokens | cand_tokens)
-            if intersection >= 2 and union > 0 and (intersection / union) >= 0.75:
-                overlap_matches.append(cand)
-
-    if len(subset_matches) == 1:
-        return subset_matches[0]
-    if not subset_matches and len(overlap_matches) == 1:
-        return overlap_matches[0]
-    return None
+    return CatalogMetadata(
+        name=offer.name,
+        brand=offer.brand,
+        dedup_key=make_dedup_key(offer.name, offer.brand, offer.unit),
+        ean=result.ean,
+        image_url=result.image_url,
+        supermarket_slug=offer.supermarket_slug,
+    )
 
 
 def enrich_offers_from_online_catalog(
@@ -143,39 +674,114 @@ def enrich_offers_from_online_catalog(
     if not catalog:
         return list(offers)
 
-    by_dedup_key: dict[str, CatalogMetadata] = {entry.dedup_key: entry for entry in catalog}
-    by_norm_name: dict[str, list[CatalogMetadata]] = {}
-    indexed_catalog: list[tuple[CatalogMetadata, str | None, set[str]]] = []
-    for entry in catalog:
-        norm_name = _normalize_key_part(entry.name)
-        if norm_name:
-            by_norm_name.setdefault(norm_name, []).append(entry)
-        cand_tokens = _significant_tokens(entry.name)
-        if entry.brand:
-            cand_tokens = cand_tokens | _significant_tokens(entry.brand)
-        indexed_catalog.append((entry, _extract_measure(entry.name), cand_tokens))
-
+    index = build_catalog_index(catalog)
     enriched: list[RawOffer] = []
     for offer in offers:
         if offer.ean is not None and offer.image_url is not None:
             enriched.append(offer)
             continue
 
-        match = _find_unique_match(
-            offer,
-            by_dedup_key=by_dedup_key,
-            by_norm_name=by_norm_name,
-            indexed_catalog=indexed_catalog,
+        result = resolve_catalog_match(
+            name=offer.name,
+            brand=offer.brand,
+            unit=offer.unit,
+            existing_ean=offer.ean,
+            supermarket_slug=offer.supermarket_slug,
+            index=index,
+            allow_representative_image=False,
         )
-        if match is None:
+        if result is None:
             enriched.append(offer)
             continue
 
         updates: dict[str, str] = {}
-        if offer.ean is None and match.ean:
-            updates["ean"] = match.ean
-        if offer.image_url is None and match.image_url:
-            updates["image_url"] = match.image_url
+        if offer.ean is None and result.ean:
+            updates["ean"] = result.ean
+        if offer.image_url is None and result.image_url:
+            updates["image_url"] = result.image_url
         enriched.append(offer.model_copy(update=updates) if updates else offer)
 
     return enriched
+
+
+def enrich_missing_eans_in_db(
+    conn: sqlite3.Connection,
+    *,
+    supermarket_slugs: Sequence[str] | None = None,
+) -> int:
+    """Backfill missing `products.ean` from known EAN-bearing products across supermarkets."""
+    catalog = load_online_catalog_metadata(conn, include_all_supermarkets=True)
+    known_product_rows = conn.execute(
+        """
+        SELECT DISTINCT p.supermarket_id, s.slug AS supermarket_slug, p.name, p.brand,
+               p.dedup_key, p.ean, p.image_url, p.base_unit, p.base_quantity
+        FROM products p
+        JOIN supermarkets s ON s.id = p.supermarket_id
+        WHERE p.ean IS NOT NULL
+        ORDER BY p.id ASC
+        """
+    ).fetchall()
+    seen_keys = {(item.supermarket_slug, item.dedup_key) for item in catalog}
+    for row in known_product_rows:
+        key = (str(row["supermarket_slug"]), str(row["dedup_key"]))
+        if key in seen_keys:
+            continue
+        seen_keys.add(key)
+        catalog.append(
+            CatalogMetadata(
+                name=str(row["name"]),
+                brand=row["brand"],
+                dedup_key=str(row["dedup_key"]),
+                ean=row["ean"],
+                image_url=row["image_url"],
+                supermarket_id=int(row["supermarket_id"]),
+                supermarket_slug=str(row["supermarket_slug"]),
+                base_unit=row["base_unit"],
+                base_quantity=(
+                    None if row["base_quantity"] is None else Decimal(str(row["base_quantity"]))
+                ),
+            )
+        )
+    if not catalog:
+        return 0
+
+    index = build_catalog_index(catalog)
+    clean_slugs = [slug.strip() for slug in (supermarket_slugs or ()) if slug and slug.strip()]
+    slug_filter = ""
+    params: list[object] = []
+    if clean_slugs:
+        placeholders = ", ".join("?" for _ in clean_slugs)
+        slug_filter = f"AND s.slug IN ({placeholders})"
+        params.extend(clean_slugs)
+
+    missing_rows = conn.execute(
+        f"""
+        SELECT p.id, p.supermarket_id, s.slug AS supermarket_slug, p.name, p.brand, p.unit,
+               p.base_unit, p.base_quantity
+        FROM products p
+        JOIN supermarkets s ON s.id = p.supermarket_id
+        WHERE p.ean IS NULL
+          {slug_filter}
+        """,
+        params,
+    ).fetchall()
+
+    updated = 0
+    for row in missing_rows:
+        result = resolve_catalog_match(
+            name=str(row["name"]),
+            brand=row["brand"],
+            unit=row["unit"],
+            base_unit=row["base_unit"],
+            base_quantity=(
+                None if row["base_quantity"] is None else Decimal(str(row["base_quantity"]))
+            ),
+            supermarket_id=int(row["supermarket_id"]),
+            supermarket_slug=str(row["supermarket_slug"]),
+            index=index,
+            allow_representative_image=False,
+        )
+        if result is not None and result.ean:
+            conn.execute("UPDATE products SET ean = ? WHERE id = ?", (result.ean, row["id"]))
+            updated += 1
+    return updated

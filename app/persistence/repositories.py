@@ -10,8 +10,11 @@ from typing import Literal
 
 from app.domain.exceptions import PersistenceError
 from app.domain.schemas import (
+    BaseUnit,
     CategoryOut,
     CategoryWithCountOut,
+    ComparisonMatchLevel,
+    ComparisonMatchType,
     ComparisonOfferOut,
     OfferChannel,
     OfferIn,
@@ -19,14 +22,17 @@ from app.domain.schemas import (
     OfferSummaryOut,
     PaginatedResponse,
     PriceHistoryOut,
+    PriceMode,
     ProductComparisonOut,
     ProductOut,
     RawExtraction,
     StoreOut,
     SupermarketOut,
 )
+from app.processing.measures import compute_unit_price, extract_measure, normalize_measure_pair
 
 ComparisonSort = Literal["savings_pct_desc", "savings_desc", "min_price_asc"]
+MatchLevelFilter = Literal["exact", "same_brand", "equivalent", "all"]
 OfferSort = Literal["discount_desc", "price_asc"]
 ScrapeRunStatus = Literal["running", "success", "partial", "failed"]
 
@@ -118,70 +124,228 @@ _SCRAPE_RUN_SELECT = """
         r.error
     """
 
-_COMPARISON_BEST_OFFER_CTES = """
-    WITH best_product_offers AS (
-        SELECT ranked.*
-        FROM (
-            SELECT
-                offers.*,
-                ROW_NUMBER() OVER (
-                    PARTITION BY offers.product_id
-                    ORDER BY offers.current_price ASC, offers.id ASC
-                ) AS offer_rank
-            FROM offers
-            WHERE offers.is_active = 1
-        ) ranked
-        WHERE ranked.offer_rank = 1
-    ),
-    best_supermarket_ean AS (
-        SELECT
-            p.id AS product_id,
-            p.supermarket_id,
-            p.ean,
-            p.name,
-            p.brand,
-            p.unit,
-            p.image_url,
-            p.category_id,
-            s.slug AS supermarket_slug,
-            s.name AS supermarket_name,
-            c.name AS category_name,
-            c.slug AS category_slug,
-            o.store_id,
-            o.channel,
-            o.campaign_key,
-            o.store_scope,
-            o.current_price,
-            o.previous_price,
-            o.club_price,
-            o.club_type,
-            o.requires_membership,
-            o.limit_per_customer,
-            o.discount_pct,
-            o.valid_from,
-            o.valid_until,
-            o.confidence,
-            o.needs_review,
-            o.review_reason,
-            o.source_url,
-            o.collected_at,
-            ROW_NUMBER() OVER (
-                PARTITION BY p.ean, p.supermarket_id
-                ORDER BY o.current_price ASC, p.id ASC
-            ) AS market_rank
-        FROM products p
-        JOIN supermarkets s ON s.id = p.supermarket_id
-        JOIN best_product_offers o ON o.product_id = p.id
-        LEFT JOIN categories c ON c.id = p.category_id
-        WHERE p.ean IS NOT NULL AND p.ean != ''
-          {supermarket_filter}
-    ),
-    filtered_supermarket_ean AS (
-        SELECT *
-        FROM best_supermarket_ean
-        WHERE market_rank = 1
+def _build_comparison_ctes(
+    *,
+    price_mode: PriceMode = "best",
+    match_level: MatchLevelFilter = "all",
+    supermarkets: Sequence[str] | None = None,
+    channel: OfferChannel | None = None,
+    min_confidence: float = 0.75,
+) -> tuple[str, list[object]]:
+    """Build dynamic SQL CTEs and bound parameters for cross-supermarket comparisons."""
+    effective_expr = (
+        "COALESCE(offers.club_price, offers.current_price)"
+        if price_mode == "best"
+        else "offers.current_price"
     )
-"""
+    membership_filter = "" if price_mode == "best" else "AND offers.requires_membership = 0"
+    params: list[object] = []
+
+    channel_filter = ""
+    if channel is not None:
+        channel_filter = "AND offers.channel = ?"
+        params.append(channel)
+
+    # Branch 1: exact EAN; Branch 2: exact canonical; Branch 3: same_brand; Branch 4: equivalent
+    params.extend(
+        (
+            match_level,
+            match_level,
+            min_confidence,
+            match_level,
+            match_level,
+            min_confidence,
+            match_level,
+            match_level,
+            min_confidence,
+            match_level,
+            match_level,
+        )
+    )
+
+    clean_supermarkets = [
+        slug.strip() for slug in (supermarkets or ()) if slug and slug.strip()
+    ]
+    supermarket_filter = ""
+    if clean_supermarkets:
+        placeholders = ", ".join("?" for _ in clean_supermarkets)
+        supermarket_filter = f"AND s.slug IN ({placeholders})"
+        params.extend(clean_supermarkets)
+
+    sql = f"""
+        WITH best_product_offers AS (
+            SELECT ranked.*
+            FROM (
+                SELECT
+                    offers.*,
+                    {effective_expr} AS effective_price,
+                    ROW_NUMBER() OVER (
+                        PARTITION BY offers.product_id
+                        ORDER BY {effective_expr} ASC, offers.id ASC
+                    ) AS offer_rank
+                FROM offers
+                WHERE offers.is_active = 1
+                  {membership_filter}
+                  {channel_filter}
+            ) ranked
+            WHERE ranked.offer_rank = 1
+        ),
+        group_candidates AS (
+            SELECT
+                'exact:ean:' || p.ean AS group_key,
+                'exact' AS match_level,
+                'ean' AS match_source,
+                p.name AS group_display_name,
+                NULL AS group_base_unit,
+                1.0 AS match_score,
+                p.id AS product_id
+            FROM products p
+            WHERE p.ean IS NOT NULL
+              AND p.ean != ''
+              AND (? = 'all' OR ? = 'exact')
+            UNION ALL
+            SELECT
+                'exact:canonical:' || LOWER(TRIM(pn.canonical_brand)) || ':' || pn.canonical_item
+                    || ':' || COALESCE(pn.canonical_variant, '') || ':' || pn.base_unit
+                    || ':' || printf('%.3f', pn.base_quantity) AS group_key,
+                'exact' AS match_level,
+                'canonical' AS match_source,
+                p.name AS group_display_name,
+                pn.base_unit AS group_base_unit,
+                pn.confidence AS match_score,
+                p.id AS product_id
+            FROM product_normalizations pn
+            JOIN products p ON p.id = pn.product_id
+            WHERE pn.canonical_brand IS NOT NULL
+              AND TRIM(pn.canonical_brand) != ''
+              AND pn.base_unit IS NOT NULL
+              AND pn.base_quantity IS NOT NULL
+              AND pn.confidence >= ?
+              AND (? = 'all' OR ? = 'exact')
+            UNION ALL
+            SELECT
+                'same_brand:' || LOWER(TRIM(pn.canonical_brand)) || ':' || pn.canonical_item
+                    || ':' || pn.base_unit AS group_key,
+                'same_brand' AS match_level,
+                'canonical' AS match_source,
+                pn.canonical_label || ' (' || TRIM(pn.canonical_brand) || ')' AS group_display_name,
+                pn.base_unit AS group_base_unit,
+                pn.confidence AS match_score,
+                p.id AS product_id
+            FROM product_normalizations pn
+            JOIN products p ON p.id = pn.product_id
+            WHERE pn.canonical_brand IS NOT NULL
+              AND TRIM(pn.canonical_brand) != ''
+              AND pn.base_unit IS NOT NULL
+              AND pn.confidence >= ?
+              AND (? = 'all' OR ? = 'same_brand')
+            UNION ALL
+            SELECT
+                'equivalent:' || pn.canonical_item || ':' || pn.base_unit AS group_key,
+                'equivalent' AS match_level,
+                'canonical' AS match_source,
+                pn.canonical_label AS group_display_name,
+                pn.base_unit AS group_base_unit,
+                pn.confidence AS match_score,
+                p.id AS product_id
+            FROM product_normalizations pn
+            JOIN products p ON p.id = pn.product_id
+            WHERE pn.base_unit IS NOT NULL
+              AND pn.confidence >= ?
+              AND (? = 'all' OR ? = 'equivalent')
+        ),
+        ranked_group_offers AS (
+            SELECT
+                gc.group_key,
+                gc.match_level,
+                gc.match_source,
+                gc.group_display_name,
+                gc.group_base_unit,
+                MIN(gc.match_score) OVER (PARTITION BY gc.group_key) AS match_score,
+                p.id AS product_id,
+                p.supermarket_id,
+                p.ean,
+                p.name,
+                p.brand,
+                p.unit,
+                p.image_url,
+                p.category_id,
+                COALESCE(pn.base_unit, p.base_unit) AS norm_base_unit,
+                COALESCE(pn.base_quantity, p.base_quantity) AS norm_base_quantity,
+                s.slug AS supermarket_slug,
+                s.name AS supermarket_name,
+                c.name AS category_name,
+                c.slug AS category_slug,
+                o.store_id,
+                o.channel,
+                o.campaign_key,
+                o.store_scope,
+                o.current_price,
+                o.previous_price,
+                o.club_price,
+                o.club_type,
+                o.requires_membership,
+                o.effective_price,
+                CASE
+                    WHEN COALESCE(pn.base_quantity, p.base_quantity) IS NOT NULL
+                         AND COALESCE(pn.base_quantity, p.base_quantity) > 0
+                        THEN ROUND(
+                            o.effective_price / COALESCE(pn.base_quantity, p.base_quantity),
+                            2
+                        )
+                    ELSE NULL
+                END AS norm_unit_price,
+                CASE
+                    WHEN gc.match_level IN ('same_brand', 'equivalent')
+                         AND COALESCE(pn.base_quantity, p.base_quantity) IS NOT NULL
+                         AND COALESCE(pn.base_quantity, p.base_quantity) > 0
+                        THEN ROUND(
+                            o.effective_price / COALESCE(pn.base_quantity, p.base_quantity),
+                            2
+                        )
+                    ELSE o.effective_price
+                END AS metric_price,
+                o.limit_per_customer,
+                o.discount_pct,
+                o.valid_from,
+                o.valid_until,
+                o.confidence,
+                o.needs_review,
+                o.review_reason,
+                o.source_url,
+                o.collected_at,
+                ROW_NUMBER() OVER (
+                    PARTITION BY gc.group_key, p.supermarket_id
+                    ORDER BY
+                        CASE
+                            WHEN gc.match_level IN ('same_brand', 'equivalent')
+                                 AND COALESCE(pn.base_quantity, p.base_quantity) IS NOT NULL
+                                 AND COALESCE(pn.base_quantity, p.base_quantity) > 0
+                                THEN ROUND(
+                                    o.effective_price / COALESCE(pn.base_quantity, p.base_quantity),
+                                    2
+                                )
+                            ELSE o.effective_price
+                        END ASC,
+                        o.effective_price ASC,
+                        p.id ASC
+                ) AS market_rank
+            FROM group_candidates gc
+            JOIN products p ON p.id = gc.product_id
+            JOIN supermarkets s ON s.id = p.supermarket_id
+            JOIN best_product_offers o ON o.product_id = p.id
+            LEFT JOIN categories c ON c.id = p.category_id
+            LEFT JOIN product_normalizations pn ON pn.product_id = p.id
+            WHERE 1 = 1
+              {supermarket_filter}
+        ),
+        filtered_supermarket_groups AS (
+            SELECT *
+            FROM ranked_group_offers
+            WHERE market_rank = 1
+        )
+    """
+    return sql, params
 
 _OFFER_SELECT = """
     SELECT
@@ -402,25 +566,53 @@ def _offer_from_row(row: sqlite3.Row) -> OfferOut:
     )
 
 
-def _comparison_offer_from_row(row: sqlite3.Row) -> ComparisonOfferOut:
-    """Convert a grouped supermarket-EAN row into a `ComparisonOfferOut`."""
+def _comparison_offer_from_row(
+    row: sqlite3.Row,
+    *,
+    price_mode: PriceMode = "best",
+) -> ComparisonOfferOut:
+    """Convert a grouped supermarket row into a `ComparisonOfferOut`."""
+    current_price = _decimal(row["current_price"])
+    club_price = None if row["club_price"] is None else _decimal(row["club_price"])
+    requires_membership = bool(row["requires_membership"])
+    if price_mode == "best":
+        effective_price = club_price if club_price is not None else current_price
+        price_is_club = club_price is not None or requires_membership
+    else:
+        effective_price = current_price
+        price_is_club = False
+
+    measure = normalize_measure_pair(row["norm_base_unit"], row["norm_base_quantity"])
+    if measure is None:
+        measure = extract_measure(str(row["name"]), str(row["unit"]))
+    base_unit: BaseUnit | None = measure.base_unit if measure is not None else None
+    base_quantity: Decimal | None = measure.base_quantity if measure is not None else None
+    unit_price = compute_unit_price(effective_price, base_quantity)
+
     return ComparisonOfferOut(
         supermarket_id=row["supermarket_id"],
         supermarket_slug=row["supermarket_slug"],
         supermarket_name=row["supermarket_name"],
         product_id=row["product_id"],
         product_name=row["name"],
+        brand=row["brand"],
+        unit=row["unit"],
         store_id=row["store_id"],
         channel=row["channel"],
         campaign_key=row["campaign_key"],
         store_scope=row["store_scope"],
-        current_price=_decimal(row["current_price"]),
+        current_price=current_price,
         previous_price=(
             None if row["previous_price"] is None else _decimal(row["previous_price"])
         ),
-        club_price=None if row["club_price"] is None else _decimal(row["club_price"]),
+        club_price=club_price,
         club_type=row["club_type"],
-        requires_membership=bool(row["requires_membership"]),
+        requires_membership=requires_membership,
+        effective_price=effective_price,
+        price_is_club=price_is_club,
+        base_unit=base_unit,
+        base_quantity=base_quantity,
+        unit_price=unit_price,
         limit_per_customer=row["limit_per_customer"],
         discount_pct=(
             None if row["discount_pct"] is None else _decimal(row["discount_pct"])
@@ -435,23 +627,60 @@ def _comparison_offer_from_row(row: sqlite3.Row) -> ComparisonOfferOut:
     )
 
 
-def _build_comparison_group(rows: Sequence[sqlite3.Row]) -> ProductComparisonOut:
-    """Aggregate supermarket rows for one EAN into a `ProductComparisonOut`."""
-    ordered = sorted(
+def _offer_metric(offer: ComparisonOfferOut, comparison_unit: BaseUnit | None) -> Decimal:
+    """Return the comparable price metric for an offer inside its group."""
+    if comparison_unit is not None and offer.unit_price is not None:
+        return offer.unit_price
+    if offer.effective_price is not None:
+        return offer.effective_price
+    return offer.current_price
+
+
+def _build_comparison_group(
+    rows: Sequence[sqlite3.Row],
+    *,
+    price_mode: PriceMode = "best",
+) -> ProductComparisonOut:
+    """Aggregate supermarket rows for one group into a `ProductComparisonOut`."""
+    first_row = rows[0]
+    match_level: ComparisonMatchLevel = first_row["match_level"]
+    match_source: ComparisonMatchType = first_row["match_source"]
+    match_score = float(first_row["match_score"])
+    group_base_unit: BaseUnit | None = first_row["group_base_unit"]
+
+    raw_offers = [_comparison_offer_from_row(row, price_mode=price_mode) for row in rows]
+    comparison_unit: BaseUnit | None = None
+    if (
+        match_level in {"same_brand", "equivalent"}
+        and group_base_unit is not None
+        and all(o.base_unit == group_base_unit and o.unit_price is not None for o in raw_offers)
+    ):
+        comparison_unit = group_base_unit
+
+    offers = sorted(
+        raw_offers,
+        key=lambda offer: (
+            float(_offer_metric(offer, comparison_unit)),
+            float(offer.effective_price or offer.current_price),
+            offer.supermarket_slug,
+        ),
+    )
+
+    ordered_rows = sorted(
         rows,
-        key=lambda row: (float(row["current_price"]), str(row["supermarket_slug"])),
+        key=lambda row: (float(row["metric_price"]), str(row["supermarket_slug"])),
     )
     representative = min(
-        ordered,
+        ordered_rows,
         key=lambda row: (
             row["brand"] is None,
             row["image_url"] is None,
-            float(row["current_price"]),
+            float(row["metric_price"]),
             int(row["product_id"]),
         ),
     )
     category_row = next(
-        (row for row in (representative, *ordered) if row["category_id"] is not None),
+        (row for row in (representative, *ordered_rows) if row["category_id"] is not None),
         None,
     )
     category = (
@@ -464,9 +693,8 @@ def _build_comparison_group(rows: Sequence[sqlite3.Row]) -> ProductComparisonOut
         )
     )
 
-    offers = [_comparison_offer_from_row(row) for row in ordered]
-    min_price = offers[0].current_price
-    max_price = offers[-1].current_price
+    min_price = _offer_metric(offers[0], comparison_unit)
+    max_price = _offer_metric(offers[-1], comparison_unit)
     savings_amount = (max_price - min_price).quantize(Decimal("0.01"))
     savings_pct = (
         Decimal("0.00")
@@ -476,12 +704,26 @@ def _build_comparison_group(rows: Sequence[sqlite3.Row]) -> ProductComparisonOut
         )
     )
 
+    display_name = (
+        str(first_row["group_display_name"])
+        if match_level in {"same_brand", "equivalent"}
+        else str(representative["name"])
+    )
+
     return ProductComparisonOut(
-        ean=representative["ean"],
-        match_type="ean",
-        name=representative["name"],
-        brand=representative["brand"],
-        unit=representative["unit"],
+        ean=representative["ean"] if match_level == "exact" else None,
+        match_type=match_source,
+        match_level=match_level,
+        match_score=match_score,
+        price_mode=price_mode,
+        comparison_unit=comparison_unit,
+        name=display_name,
+        brand=None if match_level == "equivalent" else representative["brand"],
+        unit=(
+            comparison_unit
+            if comparison_unit is not None
+            else str(representative["unit"])
+        ),
         image_url=representative["image_url"],
         category=category,
         supermarket_count=len(offers),
@@ -620,42 +862,43 @@ class CategoryRepository:
         only_comparable: bool = False,
         supermarkets: Sequence[str] | None = None,
         min_supermarkets: int = 2,
+        match_level: MatchLevelFilter = "all",
+        price_mode: PriceMode = "best",
+        channel: OfferChannel | None = None,
     ) -> list[CategoryWithCountOut]:
         """Return categories with the number of active offers linked to each one.
 
         When ``only_comparable`` is true, restrict the result to categories that
-        contain at least one EAN shared by ``min_supermarkets`` distinct
-        supermarkets. The optional ``supermarkets`` filter narrows the matching
-        to the provided chain slugs.
+        contain at least one comparison group shared by ``min_supermarkets``
+        distinct supermarkets.
         """
         if only_comparable:
-            clean_supermarkets = [
-                slug.strip() for slug in (supermarkets or ()) if slug and slug.strip()
-            ]
-            supermarket_filter = ""
-            params: list[object] = []
-            if clean_supermarkets:
-                placeholders = ", ".join("?" for _ in clean_supermarkets)
-                supermarket_filter = f"AND s.slug IN ({placeholders})"
-                params.extend(clean_supermarkets)
-
-            ctes = _COMPARISON_BEST_OFFER_CTES.format(
-                supermarket_filter=supermarket_filter
+            ctes, params = _build_comparison_ctes(
+                price_mode=price_mode,
+                match_level=match_level,
+                supermarkets=supermarkets,
+                channel=channel,
             )
             rows = self._conn.execute(
                 f"""
                 {ctes},
-                comparable_eans AS (
-                    SELECT ean
-                    FROM filtered_supermarket_ean
-                    GROUP BY ean
+                comparable_groups AS (
+                    SELECT group_key
+                    FROM filtered_supermarket_groups
+                    GROUP BY group_key
                     HAVING COUNT(*) >= ?
+                       AND (
+                           MAX(match_source) != 'canonical'
+                           OR MAX(match_level) != 'exact'
+                           OR COUNT(DISTINCT CASE WHEN ean IS NOT NULL AND ean != '' THEN ean END)
+                              <= 1
+                       )
                 ),
                 comparable_categories AS (
                     SELECT DISTINCT category_id
-                    FROM filtered_supermarket_ean
+                    FROM filtered_supermarket_groups
                     WHERE category_id IS NOT NULL
-                      AND ean IN (SELECT ean FROM comparable_eans)
+                      AND group_key IN (SELECT group_key FROM comparable_groups)
                 )
                 SELECT
                     c.id,
@@ -825,23 +1068,30 @@ class ProductRepository:
         category: str | None = None,
         supermarkets: Sequence[str] | None = None,
         min_supermarkets: int = 2,
+        match_level: MatchLevelFilter = "all",
+        price_mode: PriceMode = "best",
+        channel: OfferChannel | None = None,
         sort: ComparisonSort = "savings_pct_desc",
         limit: int = _DEFAULT_LIMIT,
         offset: int = 0,
     ) -> PaginatedResponse[ProductComparisonOut]:
-        """List EAN-matched products with active offers across supermarkets."""
-        clean_supermarkets = [
-            slug.strip() for slug in (supermarkets or ()) if slug and slug.strip()
+        """List matched products dynamically across supermarkets."""
+        ctes, base_params = _build_comparison_ctes(
+            price_mode=price_mode,
+            match_level=match_level,
+            supermarkets=supermarkets,
+            channel=channel,
+        )
+        having_clauses = [
+            "COUNT(*) >= ?",
+            (
+                "("
+                "MAX(match_source) != 'canonical' "
+                "OR MAX(match_level) != 'exact' "
+                "OR COUNT(DISTINCT CASE WHEN ean IS NOT NULL AND ean != '' THEN ean END) <= 1"
+                ")"
+            ),
         ]
-        supermarket_filter = ""
-        base_params: list[object] = []
-        if clean_supermarkets:
-            placeholders = ", ".join("?" for _ in clean_supermarkets)
-            supermarket_filter = f"AND s.slug IN ({placeholders})"
-            base_params.extend(clean_supermarkets)
-
-        ctes = _COMPARISON_BEST_OFFER_CTES.format(supermarket_filter=supermarket_filter)
-        having_clauses = ["COUNT(*) >= ?"]
         having_params: list[object] = [max(1, min_supermarkets)]
 
         pattern = _like_pattern(q)
@@ -850,11 +1100,12 @@ class ProductRepository:
             having_clauses.append(
                 "MAX(CASE WHEN ("
                 "name LIKE ? COLLATE NOCASE "
+                "OR group_display_name LIKE ? COLLATE NOCASE "
                 "OR brand LIKE ? COLLATE NOCASE "
                 "OR ean = ?"
                 ") THEN 1 ELSE 0 END) = 1"
             )
-            having_params.extend((pattern, pattern, exact_query))
+            having_params.extend((pattern, pattern, pattern, exact_query))
 
         if category:
             having_clauses.append(
@@ -863,48 +1114,83 @@ class ProductRepository:
             having_params.append(category)
 
         having_sql = " AND ".join(having_clauses)
+        dedup_clause = (
+            """
+            deduped_groups AS (
+                SELECT
+                    *,
+                    ROW_NUMBER() OVER (
+                        PARTITION BY member_sig
+                        ORDER BY
+                            CASE match_level
+                                WHEN 'exact' THEN 0
+                                WHEN 'same_brand' THEN 1
+                                ELSE 2
+                            END ASC,
+                            CASE match_source WHEN 'ean' THEN 0 ELSE 1 END ASC,
+                            group_key ASC
+                    ) AS sig_rank
+                FROM raw_eligible_groups
+            ),
+            eligible_groups AS (
+                SELECT * FROM deduped_groups WHERE sig_rank = 1
+            )
+            """
+            if match_level == "all"
+            else "eligible_groups AS (SELECT * FROM raw_eligible_groups)"
+        )
+
         eligible_cte = f"""
             {ctes},
-            eligible_eans AS (
+            raw_eligible_groups AS (
                 SELECT
-                    ean,
+                    group_key,
+                    MAX(match_level) AS match_level,
+                    MAX(match_source) AS match_source,
+                    GROUP_CONCAT(product_id ORDER BY product_id) AS member_sig,
                     COUNT(*) AS supermarket_count,
-                    MIN(current_price) AS min_price,
-                    MAX(current_price) AS max_price,
-                    MAX(current_price) - MIN(current_price) AS savings_amount,
+                    MIN(metric_price) AS min_price,
+                    MAX(metric_price) AS max_price,
+                    MAX(metric_price) - MIN(metric_price) AS savings_amount,
                     CASE
-                        WHEN MAX(current_price) > 0
+                        WHEN MAX(metric_price) > 0
                             THEN (
-                                (MAX(current_price) - MIN(current_price)) / MAX(current_price)
+                                (MAX(metric_price) - MIN(metric_price)) / MAX(metric_price)
                             ) * 100.0
                         ELSE 0.0
                     END AS savings_pct
-                FROM filtered_supermarket_ean
-                GROUP BY ean
+                FROM filtered_supermarket_groups
+                GROUP BY group_key
                 HAVING {having_sql}
-            )
+            ),
+            {dedup_clause}
         """
         all_params = [*base_params, *having_params]
 
         total = self._conn.execute(
-            f"{eligible_cte} SELECT COUNT(*) AS total FROM eligible_eans",
+            f"{eligible_cte} SELECT COUNT(*) AS total FROM eligible_groups",
             all_params,
         ).fetchone()["total"]
 
         page_limit = _limit(limit)
         page_offset = _offset(offset)
         order_by = {
-            "savings_pct_desc": "savings_pct DESC, savings_amount DESC, min_price ASC, ean ASC",
-            "savings_desc": "savings_amount DESC, savings_pct DESC, min_price ASC, ean ASC",
-            "min_price_asc": "min_price ASC, savings_pct DESC, ean ASC",
+            "savings_pct_desc": (
+                "savings_pct DESC, savings_amount DESC, min_price ASC, group_key ASC"
+            ),
+            "savings_desc": (
+                "savings_amount DESC, savings_pct DESC, min_price ASC, group_key ASC"
+            ),
+            "min_price_asc": "min_price ASC, savings_pct DESC, group_key ASC",
         }[sort]
 
-        ean_rows = self._conn.execute(
-            f"{eligible_cte} SELECT ean FROM eligible_eans ORDER BY {order_by} LIMIT ? OFFSET ?",
+        group_rows = self._conn.execute(
+            f"{eligible_cte} SELECT group_key FROM eligible_groups "
+            f"ORDER BY {order_by} LIMIT ? OFFSET ?",
             (*all_params, page_limit, page_offset),
         ).fetchall()
-        page_eans = [str(row["ean"]) for row in ean_rows]
-        if not page_eans:
+        page_keys = [str(row["group_key"]) for row in group_rows]
+        if not page_keys:
             return PaginatedResponse[ProductComparisonOut](
                 items=[],
                 total=total,
@@ -912,23 +1198,27 @@ class ProductRepository:
                 offset=page_offset,
             )
 
-        ean_placeholders = ", ".join("?" for _ in page_eans)
+        key_placeholders = ", ".join("?" for _ in page_keys)
         detail_rows = self._conn.execute(
             f"""
             {ctes}
             SELECT *
-            FROM filtered_supermarket_ean
-            WHERE ean IN ({ean_placeholders})
-            ORDER BY current_price ASC, supermarket_slug ASC
+            FROM filtered_supermarket_groups
+            WHERE group_key IN ({key_placeholders})
+            ORDER BY metric_price ASC, supermarket_slug ASC
             """,
-            (*base_params, *page_eans),
+            (*base_params, *page_keys),
         ).fetchall()
 
-        grouped: dict[str, list[sqlite3.Row]] = {ean: [] for ean in page_eans}
+        grouped: dict[str, list[sqlite3.Row]] = {key: [] for key in page_keys}
         for row in detail_rows:
-            grouped[str(row["ean"])].append(row)
+            grouped[str(row["group_key"])].append(row)
 
-        items = [_build_comparison_group(grouped[ean]) for ean in page_eans if grouped[ean]]
+        items = [
+            _build_comparison_group(grouped[key], price_mode=price_mode)
+            for key in page_keys
+            if grouped[key]
+        ]
         return PaginatedResponse[ProductComparisonOut](
             items=items,
             total=total,
@@ -936,59 +1226,126 @@ class ProductRepository:
             offset=page_offset,
         )
 
-    def compare_product(self, product_id: int) -> ProductComparisonOut | None:
-        """Compare a product's active offer against equivalents in other supermarkets."""
+    def compare_product(
+        self,
+        product_id: int,
+        *,
+        match_level: MatchLevelFilter = "all",
+        price_mode: PriceMode = "best",
+        channel: OfferChannel | None = None,
+    ) -> ProductComparisonOut | None:
+        """Compare a product's active offer dynamically against other supermarkets."""
         product = self.get_product(product_id)
         if product is None or product.active_offer is None:
             return None
 
-        if not product.ean:
-            offer = ComparisonOfferOut(
-                supermarket_id=product.supermarket_id,
-                supermarket_slug=product.supermarket_slug,
-                supermarket_name=product.supermarket_name,
-                product_id=product.id,
-                product_name=product.name,
-                store_id=product.active_offer.store_id,
-                current_price=product.active_offer.current_price,
-                previous_price=product.active_offer.previous_price,
-                discount_pct=product.active_offer.discount_pct,
-                valid_from=product.active_offer.valid_from,
-                valid_until=product.active_offer.valid_until,
-                source_url=product.active_offer.source_url,
-                collected_at=product.active_offer.collected_at,
-            )
-            return ProductComparisonOut(
-                ean=None,
-                match_type="ean",
-                name=product.name,
-                brand=product.brand,
-                unit=product.unit,
-                image_url=product.image_url,
-                category=product.category,
-                supermarket_count=1,
-                min_price=offer.current_price,
-                max_price=offer.current_price,
-                savings_amount=Decimal("0.00"),
-                savings_pct=Decimal("0.00"),
-                best_supermarket_slug=offer.supermarket_slug,
-                offers=[offer],
-            )
+        ctes, base_params = _build_comparison_ctes(
+            price_mode=price_mode,
+            match_level=match_level,
+            channel=channel,
+        )
 
-        ctes = _COMPARISON_BEST_OFFER_CTES.format(supermarket_filter="")
-        rows = self._conn.execute(
+        # Pick the strongest group (exact -> same_brand -> equivalent) containing this product
+        target_row = self._conn.execute(
             f"""
             {ctes}
-            SELECT *
-            FROM filtered_supermarket_ean
-            WHERE ean = ?
-            ORDER BY current_price ASC, supermarket_slug ASC
+            SELECT group_key
+            FROM filtered_supermarket_groups
+            WHERE product_id = ?
+            ORDER BY
+                CASE match_level
+                    WHEN 'exact' THEN 0
+                    WHEN 'same_brand' THEN 1
+                    ELSE 2
+                END ASC,
+                CASE match_source WHEN 'ean' THEN 0 ELSE 1 END ASC,
+                group_key ASC
+            LIMIT 1
             """,
-            (product.ean,),
-        ).fetchall()
-        if not rows:
-            return None
-        return _build_comparison_group(rows)
+            (*base_params, product_id),
+        ).fetchone()
+
+        if target_row is not None:
+            rows = self._conn.execute(
+                f"""
+                {ctes}
+                SELECT *
+                FROM filtered_supermarket_groups
+                WHERE group_key = ?
+                ORDER BY metric_price ASC, supermarket_slug ASC
+                """,
+                (*base_params, target_row["group_key"]),
+            ).fetchall()
+            if rows:
+                return _build_comparison_group(rows, price_mode=price_mode)
+
+        active = product.active_offer
+        effective_price = (
+            active.club_price
+            if price_mode == "best" and active.club_price is not None
+            else active.current_price
+        )
+        price_is_club = price_mode == "best" and (
+            active.club_price is not None or active.requires_membership
+        )
+        measure = extract_measure(product.name, product.unit)
+        unit_price = (
+            compute_unit_price(effective_price, measure.base_quantity)
+            if measure is not None
+            else None
+        )
+        offer = ComparisonOfferOut(
+            supermarket_id=product.supermarket_id,
+            supermarket_slug=product.supermarket_slug,
+            supermarket_name=product.supermarket_name,
+            product_id=product.id,
+            product_name=product.name,
+            brand=product.brand,
+            unit=product.unit,
+            store_id=active.store_id,
+            channel=active.channel,
+            campaign_key=active.campaign_key,
+            store_scope=active.store_scope,
+            current_price=active.current_price,
+            previous_price=active.previous_price,
+            club_price=active.club_price,
+            club_type=active.club_type,
+            requires_membership=active.requires_membership,
+            effective_price=effective_price,
+            price_is_club=price_is_club,
+            base_unit=measure.base_unit if measure is not None else None,
+            base_quantity=measure.base_quantity if measure is not None else None,
+            unit_price=unit_price,
+            limit_per_customer=active.limit_per_customer,
+            discount_pct=active.discount_pct,
+            valid_from=active.valid_from,
+            valid_until=active.valid_until,
+            confidence=active.confidence,
+            needs_review=active.needs_review,
+            review_reason=active.review_reason,
+            source_url=active.source_url,
+            collected_at=active.collected_at,
+        )
+        return ProductComparisonOut(
+            ean=product.ean,
+            match_type="ean",
+            match_level="exact",
+            match_score=1.0,
+            price_mode=price_mode,
+            comparison_unit=None,
+            name=product.name,
+            brand=product.brand,
+            unit=product.unit,
+            image_url=product.image_url,
+            category=product.category,
+            supermarket_count=1,
+            min_price=effective_price,
+            max_price=effective_price,
+            savings_amount=Decimal("0.00"),
+            savings_pct=Decimal("0.00"),
+            best_supermarket_slug=offer.supermarket_slug,
+            offers=[offer],
+        )
 
     def list_price_history(
         self, product_id: int, limit: int = _DEFAULT_HISTORY_LIMIT
@@ -996,7 +1353,8 @@ class ProductRepository:
         """Return the most recent price history rows for a product."""
         rows = self._conn.execute(
             """
-            SELECT id, product_id, store_id, current_price, previous_price, collected_at
+            SELECT id, product_id, store_id, channel, current_price, previous_price,
+                   club_price, requires_membership, collected_at
             FROM price_history
             WHERE product_id = ?
             ORDER BY collected_at DESC, id DESC
@@ -1009,10 +1367,15 @@ class ProductRepository:
                 id=row["id"],
                 product_id=row["product_id"],
                 store_id=row["store_id"],
+                channel=row["channel"],
                 current_price=_decimal(row["current_price"]),
                 previous_price=(
                     None if row["previous_price"] is None else _decimal(row["previous_price"])
                 ),
+                club_price=(
+                    None if row["club_price"] is None else _decimal(row["club_price"])
+                ),
+                requires_membership=bool(row["requires_membership"]),
                 collected_at=row["collected_at"],
             )
             for row in rows
@@ -1203,7 +1566,7 @@ class ProductRepository:
             product = self._conn.execute(
                 """
                 SELECT id, external_id, sku_id, ean, name, description, brand, unit,
-                       image_url, category_id, dedup_key
+                       base_unit, base_quantity, image_url, category_id, dedup_key
                 FROM products
                 WHERE id = ?
                 """,
@@ -1214,7 +1577,7 @@ class ProductRepository:
             product = self._conn.execute(
                 """
                 SELECT id, external_id, sku_id, ean, name, description, brand, unit,
-                       image_url, category_id, dedup_key
+                       base_unit, base_quantity, image_url, category_id, dedup_key
                 FROM products
                 WHERE supermarket_id = ? AND external_id = ?
                 """,
@@ -1224,21 +1587,26 @@ class ProductRepository:
             product = self._conn.execute(
                 """
                 SELECT id, external_id, sku_id, ean, name, description, brand, unit,
-                       image_url, category_id, dedup_key
+                       base_unit, base_quantity, image_url, category_id, dedup_key
                 FROM products
                 WHERE supermarket_id = ? AND dedup_key = ?
                 """,
                 (supermarket_id, offer.dedup_key),
             ).fetchone()
 
+        base_quantity_val = (
+            None if offer.base_quantity is None else float(offer.base_quantity)
+        )
         if product is None:
+            enrichment_status = "matched" if offer.ean else "pending"
             row = self._conn.execute(
                 """
                 INSERT INTO products (
                     supermarket_id, external_id, sku_id, ean, name, description,
-                    brand, unit, image_url, category_id, dedup_key
+                    brand, unit, base_unit, base_quantity, image_url, category_id,
+                    dedup_key, enrichment_status
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 RETURNING id
                 """,
                 (
@@ -1250,9 +1618,12 @@ class ProductRepository:
                     offer.description,
                     offer.brand,
                     offer.unit,
+                    offer.base_unit,
+                    base_quantity_val,
                     offer.image_url,
                     category_id,
                     offer.dedup_key,
+                    enrichment_status,
                 ),
             ).fetchone()
             product_id = int(row["id"])
@@ -1271,15 +1642,24 @@ class ProductRepository:
             # Keep the existing identifier to avoid colliding with another SKU.
             external_id = product["external_id"]
 
+        resolved_ean = offer.ean or product["ean"]
+        resolved_image_url = offer.image_url or product["image_url"]
+        resolved_base_unit = offer.base_unit or product["base_unit"]
+        resolved_base_quantity = (
+            base_quantity_val if base_quantity_val is not None else product["base_quantity"]
+        )
+
         desired = (
             external_id,
             offer.sku_id,
-            offer.ean,
+            resolved_ean,
             offer.name,
             offer.description,
             offer.brand,
             offer.unit,
-            offer.image_url,
+            resolved_base_unit,
+            resolved_base_quantity,
+            resolved_image_url,
             category_id,
         )
         current = (
@@ -1290,6 +1670,8 @@ class ProductRepository:
             product["description"],
             product["brand"],
             product["unit"],
+            product["base_unit"],
+            product["base_quantity"],
             product["image_url"],
             product["category_id"],
         )
@@ -1304,6 +1686,8 @@ class ProductRepository:
                     description = ?,
                     brand = ?,
                     unit = ?,
+                    base_unit = ?,
+                    base_quantity = ?,
                     image_url = ?,
                     category_id = ?,
                     updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
@@ -1390,11 +1774,12 @@ class ProductRepository:
             INSERT INTO offers (
                 product_id, store_id, channel, campaign_key, store_scope,
                 current_price, previous_price, club_price, club_type,
-                requires_membership, limit_per_customer, discount_pct,
+                requires_membership, min_quantity, combo_unit_price,
+                limit_per_customer, discount_pct,
                 valid_from, valid_until, campaign_tags, confidence,
                 needs_review, review_reason, is_active, source_url, content_hash
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
             RETURNING id
             """,
             (
@@ -1408,6 +1793,8 @@ class ProductRepository:
                 None if offer.club_price is None else float(offer.club_price),
                 offer.club_type,
                 1 if offer.requires_membership else 0,
+                max(1, offer.min_quantity),
+                None if offer.combo_unit_price is None else float(offer.combo_unit_price),
                 offer.limit_per_customer,
                 None if offer.discount_pct is None else float(offer.discount_pct),
                 _isoformat(offer.valid_from),
@@ -1423,14 +1810,20 @@ class ProductRepository:
 
         self._conn.execute(
             """
-            INSERT INTO price_history (product_id, store_id, current_price, previous_price)
-            VALUES (?, ?, ?, ?)
+            INSERT INTO price_history (
+                product_id, store_id, channel, current_price, previous_price,
+                club_price, requires_membership
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 product_id,
                 store_id,
+                offer.channel,
                 float(offer.current_price),
                 None if offer.previous_price is None else float(offer.previous_price),
+                None if offer.club_price is None else float(offer.club_price),
+                1 if offer.requires_membership else 0,
             ),
         )
 

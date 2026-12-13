@@ -44,6 +44,11 @@ class Settings(BaseSettings):
     savegnago_flyer_allowed_hosts: str = "www.savegnago.com.br,imagens.savegnagoonline.com.br"
     savegnago_sao_carlos_store_numbers: str = "29,33,35"
     savegnago_flyers_enabled_campaigns: str = ""
+    savegnago_sitemap_cache_path: Path = Path("data/cache/savegnago_sitemap.json")
+    savegnago_sitemap_ttl_hours: int = Field(default=168, ge=1)
+    savegnago_pdp_max_fetches: int = Field(default=100, ge=1, le=1000)
+    savegnago_pdp_min_delay_seconds: float = Field(default=1.5, ge=0.0)
+    savegnago_pdp_max_delay_seconds: float = Field(default=3.0, ge=0.0)
 
     jauserve_base_url: str = "https://www.jauserve.com.br"
     jauserve_store_postcodes: str = "13560-190,13560-462"
@@ -70,6 +75,11 @@ class Settings(BaseSettings):
     flyer_llm_max_retries: int = Field(default=3, ge=0, le=10)
     flyer_llm_thinking_level: Literal["minimal", "low", "medium", "high"] | None = "minimal"
     flyer_confidence_threshold: float = Field(default=0.70, ge=0.0, le=1.0)
+
+    matching_llm_model: str = "gemini-2.5-flash"
+    matching_batch_size: int = Field(default=50, ge=1, le=200)
+    matching_min_confidence: float = Field(default=0.75, ge=0.0, le=1.0)
+    matching_prompt_version: str = "match-v1"
 
     supertonin_base_url: str = "https://www.supertonin.com.br"
     supertonin_offers_path: str = "/ofertas"

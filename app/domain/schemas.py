@@ -11,6 +11,7 @@ T = TypeVar("T")
 OfferChannel = Literal["online", "physical"]
 StoreScope = Literal["all", "specific", "unknown"]
 ExtractionStatus = Literal["pending", "success", "failed"]
+BaseUnit = Literal["kg", "l", "un"]
 
 
 class RawOffer(BaseModel):
@@ -36,6 +37,8 @@ class RawOffer(BaseModel):
     raw_club_price: str | float | int | Decimal | None = None
     club_type: str | None = None
     requires_membership: bool = False
+    min_quantity: int = Field(default=1, ge=1)
+    raw_combo_unit_price: str | float | int | Decimal | None = None
     limit_per_customer: str | None = None
     valid_from: datetime | None = None
     valid_until: datetime | None = None
@@ -62,6 +65,8 @@ class OfferIn(BaseModel):
     description: str | None = None
     brand: str | None = None
     unit: str = "un"
+    base_unit: BaseUnit | None = None
+    base_quantity: Decimal | None = Field(default=None, gt=Decimal("0"))
     image_url: str | None = None
     category_name: str = "Sem Categoria"
     category_slug: str = "sem-categoria"
@@ -71,6 +76,8 @@ class OfferIn(BaseModel):
     club_price: Decimal | None = Field(default=None, gt=Decimal("0"))
     club_type: str | None = None
     requires_membership: bool = False
+    min_quantity: int = Field(default=1, ge=1)
+    combo_unit_price: Decimal | None = Field(default=None, gt=Decimal("0"))
     limit_per_customer: str | None = None
     discount_pct: Decimal | None = Field(default=None, ge=Decimal("0"), le=Decimal("100"))
     valid_from: datetime | None = None
@@ -149,8 +156,11 @@ class PriceHistoryOut(BaseModel):
     id: int
     product_id: int
     store_id: int | None = None
+    channel: OfferChannel = "online"
     current_price: Decimal
     previous_price: Decimal | None = None
+    club_price: Decimal | None = None
+    requires_membership: bool = False
     collected_at: datetime
 
 
@@ -169,6 +179,8 @@ class OfferSummaryOut(BaseModel):
     club_price: Decimal | None = None
     club_type: str | None = None
     requires_membership: bool = False
+    min_quantity: int = 1
+    combo_unit_price: Decimal | None = None
     limit_per_customer: str | None = None
     discount_pct: Decimal | None = None
     valid_from: datetime | None = None
@@ -227,6 +239,8 @@ class OfferOut(BaseModel):
     club_price: Decimal | None = None
     club_type: str | None = None
     requires_membership: bool = False
+    min_quantity: int = 1
+    combo_unit_price: Decimal | None = None
     limit_per_customer: str | None = None
     discount_pct: Decimal | None = None
     valid_from: datetime | None = None
@@ -245,7 +259,9 @@ class ProductDetailOut(ProductOut):
     price_history: list[PriceHistoryOut] = Field(default_factory=list)
 
 
-ComparisonMatchType = Literal["ean"]
+ComparisonMatchType = Literal["ean", "canonical"]
+ComparisonMatchLevel = Literal["exact", "same_brand", "equivalent"]
+PriceMode = Literal["best", "regular"]
 
 
 class ComparisonOfferOut(BaseModel):
@@ -258,6 +274,8 @@ class ComparisonOfferOut(BaseModel):
     supermarket_name: str
     product_id: int
     product_name: str
+    brand: str | None = None
+    unit: str = "un"
     store_id: int | None = None
     channel: OfferChannel = "online"
     campaign_key: str | None = None
@@ -267,6 +285,11 @@ class ComparisonOfferOut(BaseModel):
     club_price: Decimal | None = None
     club_type: str | None = None
     requires_membership: bool = False
+    effective_price: Decimal | None = None
+    price_is_club: bool = False
+    base_unit: BaseUnit | None = None
+    base_quantity: Decimal | None = None
+    unit_price: Decimal | None = None
     limit_per_customer: str | None = None
     discount_pct: Decimal | None = None
     valid_from: datetime | None = None
@@ -283,6 +306,10 @@ class ProductComparisonOut(BaseModel):
 
     ean: str | None = None
     match_type: ComparisonMatchType = "ean"
+    match_level: ComparisonMatchLevel = "exact"
+    match_score: float = 1.0
+    price_mode: PriceMode = "best"
+    comparison_unit: BaseUnit | None = None
     name: str
     brand: str | None = None
     unit: str

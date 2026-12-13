@@ -19,6 +19,11 @@ class SupermarketOverview:
     products: int
     active_offers: int
     last_run: ScrapeRunRecord | None
+    active_products: int = 0
+    active_with_ean: int = 0
+    active_with_image: int = 0
+    active_standardized: int = 0
+    catalog_reference_count: int = 0
 
 
 def _display_name(slug: str) -> str:
@@ -112,6 +117,30 @@ def _overview_for_slug(conn: sqlite3.Connection, slug: str) -> SupermarketOvervi
         """,
         (supermarket_id,),
     ).fetchone()
+    coverage = conn.execute(
+        f"""
+        SELECT
+            COUNT(*) AS active_products,
+            SUM(CASE WHEN p.ean IS NOT NULL THEN 1 ELSE 0 END) AS with_ean,
+            SUM(CASE WHEN p.image_url IS NOT NULL THEN 1 ELSE 0 END) AS with_image,
+            SUM(
+                CASE WHEN EXISTS (
+                    SELECT 1 FROM product_normalizations pn WHERE pn.product_id = p.id
+                ) THEN 1 ELSE 0 END
+            ) AS standardized
+        FROM products p
+        WHERE p.supermarket_id = ?
+          AND EXISTS (
+              SELECT 1 FROM offers o
+              WHERE o.product_id = p.id AND o.is_active = 1 {channel_clause}
+          )
+        """,
+        (supermarket_id,),
+    ).fetchone()
+    ref_count = conn.execute(
+        "SELECT COUNT(*) AS total FROM catalog_reference WHERE supermarket_slug = ?",
+        (lookup_slug,),
+    ).fetchone()["total"]
 
     display_name = (
         f"{supermarket['name']} (Physical)" if is_physical else str(supermarket["name"])
@@ -124,6 +153,11 @@ def _overview_for_slug(conn: sqlite3.Connection, slug: str) -> SupermarketOvervi
         products=int(products),
         active_offers=int(offers["offers"]),
         last_run=_latest_run(conn, supermarket_id),
+        active_products=int(coverage["active_products"] or 0),
+        active_with_ean=int(coverage["with_ean"] or 0),
+        active_with_image=int(coverage["with_image"] or 0),
+        active_standardized=int(coverage["standardized"] or 0),
+        catalog_reference_count=int(ref_count or 0),
     )
 
 
@@ -164,6 +198,24 @@ def _global_last_run(conn: sqlite3.Connection) -> ScrapeRunRecord | None:
 def global_overview(conn: sqlite3.Connection) -> SupermarketOverview:
     """Return catalog totals across every supermarket."""
     counts = catalog_counts(conn)
+    coverage = conn.execute(
+        """
+        SELECT
+            COUNT(*) AS active_products,
+            SUM(CASE WHEN p.ean IS NOT NULL THEN 1 ELSE 0 END) AS with_ean,
+            SUM(CASE WHEN p.image_url IS NOT NULL THEN 1 ELSE 0 END) AS with_image,
+            SUM(
+                CASE WHEN EXISTS (
+                    SELECT 1 FROM product_normalizations pn WHERE pn.product_id = p.id
+                ) THEN 1 ELSE 0 END
+            ) AS standardized
+        FROM products p
+        WHERE EXISTS (
+            SELECT 1 FROM offers o WHERE o.product_id = p.id AND o.is_active = 1
+        )
+        """
+    ).fetchone()
+    ref_count = conn.execute("SELECT COUNT(*) AS total FROM catalog_reference").fetchone()["total"]
     return SupermarketOverview(
         slug=None,
         name="Todos",
@@ -172,4 +224,9 @@ def global_overview(conn: sqlite3.Connection) -> SupermarketOverview:
         products=counts["products"],
         active_offers=counts["active_offers"],
         last_run=_global_last_run(conn),
+        active_products=int(coverage["active_products"] or 0),
+        active_with_ean=int(coverage["with_ean"] or 0),
+        active_with_image=int(coverage["with_image"] or 0),
+        active_standardized=int(coverage["standardized"] or 0),
+        catalog_reference_count=int(ref_count or 0),
     )

@@ -2,7 +2,13 @@
  * Helpers for synchronizing catalog filter and pagination state with URLSearchParams.
  */
 
-import type { ComparisonSort, OfferSortOption } from "../api/types";
+import type {
+  ComparisonSort,
+  MatchLevelFilter,
+  OfferChannel,
+  OfferSortOption,
+  PriceMode,
+} from "../api/types";
 
 export const DEFAULT_OFFERS_LIMIT = 20;
 export const DEFAULT_COMPARISON_LIMIT = 20;
@@ -123,6 +129,9 @@ export interface ComparisonFilterState {
   category: string;
   supermarkets: string[];
   minSupermarkets: ComparisonMinSupermarkets;
+  matchLevel: MatchLevelFilter;
+  priceMode: PriceMode;
+  channel: OfferChannel | "";
   sort: ComparisonSort;
   offset: number;
   limit: number;
@@ -133,6 +142,14 @@ const COMPARISON_SORT_OPTIONS: ComparisonSort[] = [
   "savings_desc",
   "min_price_asc",
 ];
+const MATCH_LEVEL_OPTIONS: MatchLevelFilter[] = [
+  "all",
+  "exact",
+  "same_brand",
+  "equivalent",
+];
+const PRICE_MODE_OPTIONS: PriceMode[] = ["best", "regular"];
+const CHANNEL_OPTIONS: OfferChannel[] = ["online", "physical"];
 
 /**
  * Return the default comparison filter state.
@@ -143,6 +160,9 @@ export function getDefaultComparisonFilters(): ComparisonFilterState {
     category: "",
     supermarkets: [],
     minSupermarkets: 2,
+    matchLevel: "all",
+    priceMode: "best",
+    channel: "",
     sort: "savings_pct_desc",
     offset: 0,
     limit: DEFAULT_COMPARISON_LIMIT,
@@ -161,6 +181,27 @@ export function parseComparisonFilters(
   )
     ? (rawSort as ComparisonSort)
     : "savings_pct_desc";
+
+  const rawMatchLevel = searchParams.get("match_level");
+  const matchLevel: MatchLevelFilter = MATCH_LEVEL_OPTIONS.includes(
+    rawMatchLevel as MatchLevelFilter,
+  )
+    ? (rawMatchLevel as MatchLevelFilter)
+    : "all";
+
+  const rawPriceMode = searchParams.get("price_mode");
+  const priceMode: PriceMode = PRICE_MODE_OPTIONS.includes(
+    rawPriceMode as PriceMode,
+  )
+    ? (rawPriceMode as PriceMode)
+    : "best";
+
+  const rawChannel = searchParams.get("channel");
+  const channel: OfferChannel | "" = CHANNEL_OPTIONS.includes(
+    rawChannel as OfferChannel,
+  )
+    ? (rawChannel as OfferChannel)
+    : "";
 
   const rawMinSupermarkets = Number.parseInt(
     searchParams.get("min_supermarkets") ?? "2",
@@ -191,6 +232,9 @@ export function parseComparisonFilters(
     category: searchParams.get("category") ?? "",
     supermarkets,
     minSupermarkets,
+    matchLevel,
+    priceMode,
+    channel,
     sort,
     offset,
     limit,
@@ -219,6 +263,15 @@ export function serializeComparisonFilters(
   if (state.minSupermarkets !== 2) {
     next.set("min_supermarkets", String(state.minSupermarkets));
   }
+  if (state.matchLevel !== "all") {
+    next.set("match_level", state.matchLevel);
+  }
+  if (state.priceMode !== "best") {
+    next.set("price_mode", state.priceMode);
+  }
+  if (state.channel) {
+    next.set("channel", state.channel);
+  }
   if (state.sort !== "savings_pct_desc") {
     next.set("sort", state.sort);
   }
@@ -243,6 +296,9 @@ export function hasActiveComparisonFilters(
       state.category ||
       state.supermarkets.length > 0 ||
       state.minSupermarkets !== 2 ||
+      state.matchLevel !== "all" ||
+      state.priceMode !== "best" ||
+      state.channel ||
       state.sort !== "savings_pct_desc",
   );
 }
