@@ -32,6 +32,14 @@ from app.services.catalog_migration import backfill_products_from_reference
 logger = logging.getLogger(__name__)
 
 ProgressCallback = Callable[[int, int, str], None]
+LogCallback = Callable[[str], None]
+
+
+def _emit_log(message: str, on_log: LogCallback | None) -> None:
+    """Log an informational message and forward it to the optional UI log callback."""
+    logger.info("%s", message)
+    if on_log is not None:
+        on_log(message)
 
 
 @dataclass
@@ -294,6 +302,7 @@ async def sync_savegnago_catalog(
     dry_run: bool = False,
     http_client: httpx.AsyncClient | None = None,
     on_progress: ProgressCallback | None = None,
+    on_log: LogCallback | None = None,
     should_stop: Callable[[], bool] | None = None,
 ) -> CatalogSyncReport:
     """Synchronize `catalog_reference` from Savegnago sitemaps for missing active products."""
@@ -327,6 +336,7 @@ async def sync_savegnago_catalog(
         dry_run=dry_run,
     )
     if not target_rows:
+        _emit_log("Catalog sync: no active Savegnago products missing EAN or image", on_log)
         return report
 
     known_urls = {
@@ -339,6 +349,10 @@ async def sync_savegnago_catalog(
             """
         ).fetchall()
     }
+    _emit_log(
+        f"Catalog sync started (pending={len(target_rows)}, known_urls={len(known_urls)})",
+        on_log,
+    )
 
     owns_client = http_client is None
     client = http_client or httpx.AsyncClient(
@@ -400,34 +414,61 @@ async def sync_savegnago_catalog(
 
         max_fetches = limit if limit is not None else settings.savegnago_pdp_max_fetches
         to_fetch = fetch_queue[:max(0, max_fetches)]
+        _emit_log(
+            f"Sitemap matching: urls={report.sitemap_urls_loaded}, "
+            f"matched={report.sitemap_matched}, ambiguous={report.sitemap_ambiguous}, "
+            f"not_found={report.sitemap_not_found}, already_known={report.already_in_reference}, "
+            f"to_fetch={len(to_fetch)}",
+            on_log,
+        )
 
         if not dry_run and to_fetch:
             total = len(to_fetch)
             for index, (row, pdp_url) in enumerate(to_fetch, start=1):
                 if should_stop is not None and should_stop():
-                    logger.info("Catalog sync stopped by caller at %d/%d", index - 1, total)
+                    _emit_log(
+                        f"Catalog sync stopped by caller at {index - 1}/{total}",
+                        on_log,
+                    )
                     break
+                slug = pdp_url.rstrip("/").removesuffix("/p").rsplit("/", 1)[-1]
                 if on_progress is not None:
-                    on_progress(index, total, f"Fetching {pdp_url}")
+                    on_progress(index, total, f"[{index}/{total}] {slug}")
                 try:
                     resp = await client.get(pdp_url)
                     resp.raise_for_status()
                 except Exception as exc:  # noqa: BLE001 - continue remaining PDPs
                     report.pdp_failed += 1
-                    logger.warning("Failed to fetch PDP %s: %s", pdp_url, exc)
+                    logger.warning("[%d/%d] Failed to fetch PDP %s: %s", index, total, pdp_url, exc)
+                    if on_log is not None:
+                        on_log(f"[{index}/{total}] {slug} -> fetch failed")
                     continue
 
                 report.pdp_fetched += 1
                 meta = parse_pdp_html(resp.text, pdp_url)
                 if meta is None:
                     report.pdp_failed += 1
-                    logger.warning("Could not parse metadata from PDP %s", pdp_url)
+                    logger.warning(
+                        "[%d/%d] Could not parse metadata from PDP %s",
+                        index,
+                        total,
+                        pdp_url,
+                    )
+                    if on_log is not None:
+                        on_log(f"[{index}/{total}] {slug} -> parse failed")
                     continue
 
                 _upsert_reference_entry(conn, meta)
                 report.reference_upserted += 1
-                if _apply_pdp_to_product(conn, row, meta):
+                updated = _apply_pdp_to_product(conn, row, meta)
+                if updated:
                     report.products_updated += 1
+                _emit_log(
+                    f"[{index}/{total}] {slug} -> "
+                    f"ean={meta.ean or '-'}, image={'yes' if meta.image_url else 'no'}"
+                    f"{' (updated)' if updated else ''}",
+                    on_log,
+                )
 
                 if index < total and settings.savegnago_pdp_max_delay_seconds > 0:
                     delay = random.uniform(
