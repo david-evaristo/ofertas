@@ -10,6 +10,7 @@ from decimal import Decimal
 from app.domain.exceptions import ParserError
 from app.domain.schemas import OfferIn, RawOffer
 from app.processing.categories import category_from_paths
+from app.processing.measures import extract_measure
 from app.processing.prices import calculate_discount_pct, parse_price
 
 _BLOCK_TAG = re.compile(r"(?i)<\s*(br|/p|/li|/h[1-6]|/div)\s*/?>")
@@ -178,8 +179,12 @@ def normalize_offer(raw: RawOffer) -> OfferIn:
 
     category_name, category_slug = category_from_paths(raw.category_path)
     unit = (raw.unit or "un").strip() or "un"
+    measure = extract_measure(name, unit)
     description = clean_html(raw.description)
     limit_per_customer = clean_html(raw.limit_per_customer)
+    combo_unit_price = parse_price(raw.raw_combo_unit_price)
+    if combo_unit_price is not None and combo_unit_price <= 0:
+        combo_unit_price = None
 
     return OfferIn(
         supermarket_slug=raw.supermarket_slug,
@@ -195,6 +200,8 @@ def normalize_offer(raw: RawOffer) -> OfferIn:
         description=description,
         brand=clean_html(raw.brand),
         unit=unit,
+        base_unit=measure.base_unit if measure is not None else None,
+        base_quantity=measure.base_quantity if measure is not None else None,
         image_url=raw.image_url,
         category_name=category_name,
         category_slug=category_slug,
@@ -204,6 +211,8 @@ def normalize_offer(raw: RawOffer) -> OfferIn:
         club_price=club_price,
         club_type=raw.club_type,
         requires_membership=raw.requires_membership,
+        min_quantity=max(1, raw.min_quantity),
+        combo_unit_price=combo_unit_price,
         limit_per_customer=limit_per_customer,
         discount_pct=calculate_discount_pct(current_price, previous_price),
         valid_from=raw.valid_from,

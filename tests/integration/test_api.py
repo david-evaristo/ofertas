@@ -416,9 +416,9 @@ def test_filter_offers_and_products_by_channel_and_expose_club_fields(
 def test_compare_products_supports_match_levels_price_mode_and_unit_price(
     client: TestClient, db_path: Path
 ) -> None:
-    """Compare materialized groups with unit_price, club vs regular price_mode, and levels."""
+    """Compare standardized products dynamically with unit_price, price_mode, and levels."""
     from app.config import Settings
-    from app.services.matching import rebuild_comparisons
+    from app.services.standardization import standardize_active_products
 
     with get_connection(db_path) as conn:
         sav_id = SupermarketRepository(conn).upsert(
@@ -482,9 +482,9 @@ def test_compare_products_supports_match_levels_price_mode_and_unit_price(
             store_id=None,
             store_id_resolved=True,
         )
-        rebuild_comparisons(
+        standardize_active_products(
             conn,
-            Settings(database_path=db_path, matching_min_confidence=0.60),
+            Settings(_env_file=None, database_path=db_path, matching_min_confidence=0.60),  # type: ignore[call-arg]
             use_llm=False,
         )
 

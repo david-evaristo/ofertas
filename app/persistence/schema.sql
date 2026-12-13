@@ -36,9 +36,14 @@ CREATE TABLE IF NOT EXISTS products (
     description TEXT,
     brand TEXT,
     unit TEXT NOT NULL DEFAULT 'un',
+    base_unit TEXT CHECK (base_unit IN ('kg', 'l', 'un')),
+    base_quantity REAL CHECK (base_quantity IS NULL OR base_quantity > 0),
     image_url TEXT,
     category_id INTEGER,
     dedup_key TEXT NOT NULL,
+    enrichment_status TEXT NOT NULL DEFAULT 'pending'
+        CHECK (enrichment_status IN ('pending', 'matched', 'not_found', 'ambiguous', 'skipped')),
+    enriched_at TEXT,
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
     updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
     FOREIGN KEY (supermarket_id) REFERENCES supermarkets(id) ON DELETE CASCADE,
@@ -55,6 +60,9 @@ CREATE INDEX IF NOT EXISTS idx_products_category_id ON products (category_id);
 CREATE INDEX IF NOT EXISTS idx_products_ean
     ON products (ean)
     WHERE ean IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_products_active_enrichment
+    ON products (supermarket_id, enrichment_status)
+    WHERE ean IS NULL;
 
 CREATE TABLE IF NOT EXISTS offers (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -68,6 +76,8 @@ CREATE TABLE IF NOT EXISTS offers (
     club_price REAL CHECK (club_price IS NULL OR (club_price > 0 AND club_price < current_price)),
     club_type TEXT,
     requires_membership INTEGER NOT NULL DEFAULT 0 CHECK (requires_membership IN (0, 1)),
+    min_quantity INTEGER NOT NULL DEFAULT 1 CHECK (min_quantity >= 1),
+    combo_unit_price REAL CHECK (combo_unit_price IS NULL OR combo_unit_price > 0),
     limit_per_customer TEXT,
     discount_pct REAL CHECK (discount_pct IS NULL OR (discount_pct >= 0 AND discount_pct <= 100)),
     valid_from TEXT,
@@ -85,6 +95,9 @@ CREATE TABLE IF NOT EXISTS offers (
 );
 
 CREATE INDEX IF NOT EXISTS idx_offers_product_active ON offers (product_id, is_active);
+CREATE INDEX IF NOT EXISTS idx_offers_active_pricing
+    ON offers (product_id, channel, requires_membership, current_price, club_price)
+    WHERE is_active = 1;
 CREATE INDEX IF NOT EXISTS idx_offers_current_price ON offers (current_price);
 CREATE INDEX IF NOT EXISTS idx_offers_is_active ON offers (is_active);
 CREATE INDEX IF NOT EXISTS idx_offers_channel_campaign_active
@@ -107,8 +120,11 @@ CREATE TABLE IF NOT EXISTS price_history (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     product_id INTEGER NOT NULL,
     store_id INTEGER,
+    channel TEXT NOT NULL DEFAULT 'online' CHECK (channel IN ('online', 'physical')),
     current_price REAL NOT NULL,
     previous_price REAL,
+    club_price REAL,
+    requires_membership INTEGER NOT NULL DEFAULT 0 CHECK (requires_membership IN (0, 1)),
     collected_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
     FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE,
     FOREIGN KEY (store_id) REFERENCES stores(id) ON DELETE SET NULL
@@ -198,32 +214,3 @@ CREATE INDEX IF NOT EXISTS idx_product_normalizations_item
 
 CREATE INDEX IF NOT EXISTS idx_product_normalizations_brand_item
     ON product_normalizations (canonical_brand, canonical_item, base_unit);
-
-CREATE TABLE IF NOT EXISTS comparison_groups (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    group_key TEXT NOT NULL UNIQUE,
-    match_level TEXT NOT NULL CHECK (match_level IN ('exact', 'same_brand', 'equivalent')),
-    match_source TEXT NOT NULL CHECK (match_source IN ('ean', 'canonical')),
-    display_name TEXT NOT NULL,
-    canonical_item TEXT,
-    canonical_brand TEXT,
-    canonical_category TEXT,
-    base_unit TEXT CHECK (base_unit IN ('kg', 'l', 'un')),
-    match_score REAL NOT NULL DEFAULT 1.0 CHECK (match_score >= 0 AND match_score <= 1),
-    updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
-);
-
-CREATE INDEX IF NOT EXISTS idx_comparison_groups_level
-    ON comparison_groups (match_level);
-
-CREATE TABLE IF NOT EXISTS comparison_group_members (
-    group_id INTEGER NOT NULL,
-    product_id INTEGER NOT NULL,
-    member_score REAL NOT NULL DEFAULT 1.0 CHECK (member_score >= 0 AND member_score <= 1),
-    PRIMARY KEY (group_id, product_id),
-    FOREIGN KEY (group_id) REFERENCES comparison_groups(id) ON DELETE CASCADE,
-    FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
-);
-
-CREATE INDEX IF NOT EXISTS idx_comparison_group_members_product
-    ON comparison_group_members (product_id);
