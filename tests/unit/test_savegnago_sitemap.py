@@ -139,3 +139,33 @@ def test_parse_pdp_html_extracts_state_and_json_ld_fallback() -> None:
     assert fallback.ean == "7891234567895"
     assert fallback.brand == "BrandA"
     assert fallback.image_url == "https://img.example/a.jpg"
+
+
+def test_parse_pdp_html_supports_bare_state_without_window_prefix() -> None:
+    """VTEX SSR HTML often emits `__STATE__ = {...}` without `window.`."""
+    bare_state_html = """
+    <html><body><script>
+    __STATE__ = {
+      "Product:sample-item": {
+        "productId": "123",
+        "productName": "Sample Item 1kg",
+        "brand": "BrandX"
+      },
+      "Product:sample-item.items.0": {
+        "itemId": "456",
+        "ean": "7896104995594",
+        "measurementUnit": "kg"
+      },
+      "Image:789": {
+        "imageUrl": "https://img.example/item.jpg"
+      }
+    };
+    </script></body></html>
+    """
+    parsed = parse_pdp_html(bare_state_html, "https://www.savegnago.com.br/sample-item/p")
+    assert parsed is not None
+    assert parsed.external_id == "123"
+    assert parsed.sku_id == "456"
+    assert parsed.ean == "7896104995594"
+    assert parsed.unit == "kg"
+    assert parsed.image_url == "https://img.example/item.jpg"
