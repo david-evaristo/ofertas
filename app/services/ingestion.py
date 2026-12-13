@@ -60,7 +60,7 @@ def _region_keys(slug: str, settings: Settings) -> list[str | None]:
     if slug == "jauserve":
         postcodes = settings.jauserve_postcodes
         return list(postcodes) if postcodes else [None]
-    if slug in {"jauserve-physical", "savegnago-physical"}:
+    if slug in {"jauserve-physical", "savegnago-physical", "supertonin-physical"}:
         return [None]
     if slug == "supertonin":
         cd_ids = settings.supertonin_cd_ids
@@ -81,6 +81,8 @@ def _ensure_physical_stores(
         store_numbers = settings.jauserve_store_numbers
     elif supermarket_slug == "savegnago":
         store_numbers = settings.savegnago_store_numbers
+    elif supermarket_slug == "supertonin":
+        store_numbers = settings.supertonin_store_numbers
     else:
         return {}
     name = _display_name(supermarket_slug)
@@ -373,7 +375,7 @@ async def run_collection(
     collector = collector or get_collector(slug, settings)
     catalog_slug = collector.supermarket_slug
     region_keys = _region_keys(slug, settings)
-    is_physical = slug in {"jauserve-physical", "savegnago-physical"}
+    is_physical = slug in {"jauserve-physical", "savegnago-physical", "supertonin-physical"}
     default_channel: OfferChannel = "physical" if is_physical else "online"
     total_started = monotonic()
 
@@ -382,7 +384,7 @@ async def run_collection(
     supermarket_id, stores = ensure_catalog_entry(
         conn,
         catalog_slug,
-        website=collector.base_url,
+        website=collector.catalog_website,
         region_keys=region_keys,
     )
     physical_store_map = (

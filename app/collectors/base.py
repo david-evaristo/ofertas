@@ -81,6 +81,11 @@ class SupermarketCollector(ABC):
         """Return the site root used by the collector."""
 
     @property
+    def catalog_website(self) -> str:
+        """Return the primary website stored in `supermarkets.website`."""
+        return self.base_url
+
+    @property
     def user_agent(self) -> str:
         """Return the configured scraping user agent."""
         return self.settings.scraper_user_agent
