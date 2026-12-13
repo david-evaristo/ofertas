@@ -197,7 +197,17 @@ def summary_markup(
         _leader("Categorias", overview.categories),
         _leader("Produtos", overview.products),
         _leader("Ofertas ativas", overview.active_offers),
-        _leader("EAN", _coverage_text(overview.active_with_ean, overview.active_products)),
+        _leader(
+            "EAN",
+            _coverage_text(
+                overview.active_with_ean,
+                (
+                    overview.active_ean_eligible
+                    if overview.active_ean_eligible > 0
+                    else overview.active_products
+                ),
+            ),
+        ),
         _leader("Imagens", _coverage_text(overview.active_with_image, overview.active_products)),
         _leader(
             "Padronizados",

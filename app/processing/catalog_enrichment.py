@@ -42,6 +42,23 @@ _CANONICAL_TOKEN_MAP = {
     "aerosol": "aerossol",
 }
 _STORE_BRAND_TOKENS = frozenset({"savegnago"})
+_BULK_WEIGHT_RE = re.compile(
+    r"\b(?:kg|100\s*g|a\s+granel|granel)\b",
+    re.IGNORECASE,
+)
+_PERISHABLE_UNBRANDED_CATEGORIES = frozenset(
+    {
+        "acougue",
+        "aves-e-peixes",
+        "carnes",
+        "frutas",
+        "hortifruti",
+        "legumes",
+        "padaria",
+        "peixaria",
+        "verduras",
+    }
+)
 _STOP_TOKENS = frozenset(
     {"a", "com", "da", "das", "de", "do", "dos", "e", "em", "o", "para", "sem"}
 )
@@ -232,6 +249,31 @@ def is_multi_variant_offer(
         if _significant_tokens(field) & _MULTI_FLAVOR_TOKENS:
             return True
     return False
+
+
+def is_ean_expected(
+    name: str,
+    brand: str | None = None,
+    unit: str | None = None,
+    category_name: str | None = None,
+) -> bool:
+    """Return True when a product is expected to have a commercial GTIN/EAN barcode.
+
+    Branded items sold by weight (e.g. ``Peru temperado Seara kg``) remain
+    eligible. Unbranded bulk/perishable items and multi-variant offers return False.
+    """
+    if is_multi_variant_offer(name, unit, brand):
+        return False
+    if brand and brand.strip():
+        return True
+    combined = f"{name} {unit or ''}".strip()
+    if _BULK_WEIGHT_RE.search(combined):
+        return False
+    if category_name:
+        cat_slug = _normalize_key_part(category_name)
+        if cat_slug in _PERISHABLE_UNBRANDED_CATEGORIES:
+            return False
+    return True
 
 
 def _canonicalize_token(token: str) -> str:

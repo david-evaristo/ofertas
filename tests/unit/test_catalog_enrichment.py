@@ -18,6 +18,7 @@ from app.processing.catalog_enrichment import (
     enrich_missing_eans_in_db,
     enrich_offers_from_online_catalog,
     extract_brand_tokens,
+    is_ean_expected,
     is_multi_variant_offer,
     load_online_catalog_metadata,
     resolve_catalog_match,
@@ -366,3 +367,15 @@ def test_catalog_enrichment_blocks_multi_variant_ean_and_variant_mismatches() ->
     # Mixed brand drops store token only when another brand is present
     assert extract_brand_tokens("Poli Savegnago", supermarket_slug="savegnago") == {"poli"}
     assert extract_brand_tokens("Savegnago", supermarket_slug="savegnago") == {"savegnago"}
+
+
+def test_is_ean_expected_distinguishes_branded_kg_from_unbranded_bulk() -> None:
+    """Keep branded kg items eligible while excluding unbranded bulk and multi-variant."""
+    assert is_ean_expected("Peru temperado Seara", brand="Seara", unit="kg") is True
+    assert is_ean_expected("Contra file bovino", brand=None, unit="kg") is False
+    assert is_ean_expected("Mussarela fatiada", brand=None, unit="100g") is False
+    assert (
+        is_ean_expected("Banana nanica", brand=None, unit="un", category_name="Hortifruti")
+        is False
+    )
+    assert is_ean_expected("Panettone frutas ou gotas", brand="Casa Suica", unit="400g") is False
