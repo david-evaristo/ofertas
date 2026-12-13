@@ -554,11 +554,14 @@ class OfertasTui(App[None]):
                     sync_savegnago_catalog(
                         conn,
                         self._settings,
-                        on_progress=lambda cur, tot, msg: self.call_from_thread(
+                        on_progress=lambda cur, tot, _msg: self.call_from_thread(
                             self._update_progress,
                             cur,
                             tot,
                             f"sinc. catálogo ({cur}/{tot})…",
+                        ),
+                        on_log=lambda msg: self.call_from_thread(
+                            self._append_markup, f"[#A6A38E]{escape(msg)}[/]"
                         ),
                         should_stop=self._stop_event.is_set,
                     )
@@ -747,6 +750,9 @@ class OfertasTui(App[None]):
                                 cur,
                                 tot,
                                 f"pipeline: catálogo ({cur}/{tot})…",
+                            ),
+                            on_log=lambda msg: self.call_from_thread(
+                                self._append_markup, f"[#A6A38E]{escape(msg)}[/]"
                             ),
                             should_stop=self._stop_event.is_set,
                         )
