@@ -425,59 +425,93 @@ async def sync_savegnago_catalog(
 
         if not dry_run and to_fetch:
             total = len(to_fetch)
-            for index, (row, pdp_url) in enumerate(to_fetch, start=1):
+            batch_size = max(1, settings.savegnago_pdp_batch_size)
+            semaphore = asyncio.Semaphore(max(1, settings.savegnago_pdp_max_concurrency))
+            completed = 0
+
+            async def _fetch_one(
+                row: sqlite3.Row,
+                pdp_url: str,
+            ) -> tuple[int, sqlite3.Row, PdpMetadata] | None:
+                nonlocal completed
+                if should_stop is not None and should_stop():
+                    return None
+                slug = pdp_url.rstrip("/").removesuffix("/p").rsplit("/", 1)[-1]
+                async with semaphore:
+                    if should_stop is not None and should_stop():
+                        return None
+                    if settings.savegnago_pdp_max_delay_seconds > 0:
+                        delay = random.uniform(
+                            settings.savegnago_pdp_min_delay_seconds,
+                            settings.savegnago_pdp_max_delay_seconds,
+                        )
+                        if delay > 0:
+                            await asyncio.sleep(delay)
+                    try:
+                        resp = await client.get(pdp_url)
+                        resp.raise_for_status()
+                    except Exception as exc:  # noqa: BLE001 - continue remaining PDPs
+                        report.pdp_failed += 1
+                        completed += 1
+                        logger.warning(
+                            "[%d/%d] Failed to fetch PDP %s: %s",
+                            completed,
+                            total,
+                            pdp_url,
+                            exc,
+                        )
+                        if on_progress is not None:
+                            on_progress(completed, total, f"[{completed}/{total}] {slug}")
+                        if on_log is not None:
+                            on_log(f"[{completed}/{total}] {slug} -> fetch failed")
+                        return None
+
+                    report.pdp_fetched += 1
+                    meta = parse_pdp_html(resp.text, pdp_url)
+                    completed += 1
+                    if on_progress is not None:
+                        on_progress(completed, total, f"[{completed}/{total}] {slug}")
+                    if meta is None:
+                        report.pdp_failed += 1
+                        logger.warning(
+                            "[%d/%d] Could not parse metadata from PDP %s",
+                            completed,
+                            total,
+                            pdp_url,
+                        )
+                        if on_log is not None:
+                            on_log(f"[{completed}/{total}] {slug} -> parse failed")
+                        return None
+                    return (completed, row, meta)
+
+            for offset in range(0, total, batch_size):
                 if should_stop is not None and should_stop():
                     _emit_log(
-                        f"Catalog sync stopped by caller at {index - 1}/{total}",
+                        f"Catalog sync stopped by caller at {completed}/{total}",
                         on_log,
                     )
                     break
-                slug = pdp_url.rstrip("/").removesuffix("/p").rsplit("/", 1)[-1]
-                if on_progress is not None:
-                    on_progress(index, total, f"[{index}/{total}] {slug}")
-                try:
-                    resp = await client.get(pdp_url)
-                    resp.raise_for_status()
-                except Exception as exc:  # noqa: BLE001 - continue remaining PDPs
-                    report.pdp_failed += 1
-                    logger.warning("[%d/%d] Failed to fetch PDP %s: %s", index, total, pdp_url, exc)
-                    if on_log is not None:
-                        on_log(f"[{index}/{total}] {slug} -> fetch failed")
-                    continue
-
-                report.pdp_fetched += 1
-                meta = parse_pdp_html(resp.text, pdp_url)
-                if meta is None:
-                    report.pdp_failed += 1
-                    logger.warning(
-                        "[%d/%d] Could not parse metadata from PDP %s",
-                        index,
-                        total,
-                        pdp_url,
-                    )
-                    if on_log is not None:
-                        on_log(f"[{index}/{total}] {slug} -> parse failed")
-                    continue
-
-                _upsert_reference_entry(conn, meta)
-                report.reference_upserted += 1
-                updated = _apply_pdp_to_product(conn, row, meta)
-                if updated:
-                    report.products_updated += 1
-                _emit_log(
-                    f"[{index}/{total}] {slug} -> "
-                    f"ean={meta.ean or '-'}, image={'yes' if meta.image_url else 'no'}"
-                    f"{' (updated)' if updated else ''}",
-                    on_log,
+                batch = to_fetch[offset : offset + batch_size]
+                batch_results = await asyncio.gather(
+                    *(_fetch_one(row, pdp_url) for row, pdp_url in batch)
                 )
-
-                if index < total and settings.savegnago_pdp_max_delay_seconds > 0:
-                    delay = random.uniform(
-                        settings.savegnago_pdp_min_delay_seconds,
-                        settings.savegnago_pdp_max_delay_seconds,
+                for item in batch_results:
+                    if item is None:
+                        continue
+                    item_index, row, meta = item
+                    _upsert_reference_entry(conn, meta)
+                    report.reference_upserted += 1
+                    updated = _apply_pdp_to_product(conn, row, meta)
+                    if updated:
+                        report.products_updated += 1
+                    slug = meta.product_url.rstrip("/").removesuffix("/p").rsplit("/", 1)[-1]
+                    _emit_log(
+                        f"[{item_index}/{total}] {slug} -> "
+                        f"ean={meta.ean or '-'}, image={'yes' if meta.image_url else 'no'}"
+                        f"{' (updated)' if updated else ''}",
+                        on_log,
                     )
-                    if delay > 0:
-                        await asyncio.sleep(delay)
+                conn.commit()
 
         backfill = backfill_products_from_reference(
             conn,
