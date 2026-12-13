@@ -8,12 +8,20 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validat
 
 T = TypeVar("T")
 
+OfferChannel = Literal["online", "physical"]
+StoreScope = Literal["all", "specific", "unknown"]
+ExtractionStatus = Literal["pending", "success", "failed"]
+
 
 class RawOffer(BaseModel):
     """Intermediate offer representation extracted by the collector before normalization."""
 
     supermarket_slug: str
     store_region_key: str | None = None
+    store_region_keys: list[str] = Field(default_factory=list)
+    channel: OfferChannel = "online"
+    campaign_key: str | None = None
+    store_scope: StoreScope = "specific"
     external_id: str | None = None
     sku_id: str | None = None
     ean: str | None = None
@@ -25,9 +33,16 @@ class RawOffer(BaseModel):
     category_path: list[str] = Field(default_factory=list)
     raw_current_price: str | float | int | Decimal
     raw_previous_price: str | float | int | Decimal | None = None
+    raw_club_price: str | float | int | Decimal | None = None
+    club_type: str | None = None
+    requires_membership: bool = False
+    limit_per_customer: str | None = None
     valid_from: datetime | None = None
     valid_until: datetime | None = None
     campaign_tags: list[str] = Field(default_factory=list)
+    confidence: float | None = Field(default=None, ge=0.0, le=1.0)
+    needs_review: bool = False
+    review_reason: str | None = None
     source_url: str
 
 
@@ -36,6 +51,10 @@ class OfferIn(BaseModel):
 
     supermarket_slug: str = Field(min_length=1)
     store_region_key: str | None = None
+    store_region_keys: list[str] = Field(default_factory=list)
+    channel: OfferChannel = "online"
+    campaign_key: str | None = None
+    store_scope: StoreScope = "specific"
     external_id: str | None = None
     sku_id: str | None = None
     ean: str | None = None
@@ -49,10 +68,17 @@ class OfferIn(BaseModel):
     dedup_key: str = Field(min_length=8)
     current_price: Decimal = Field(gt=Decimal("0"))
     previous_price: Decimal | None = Field(default=None, gt=Decimal("0"))
+    club_price: Decimal | None = Field(default=None, gt=Decimal("0"))
+    club_type: str | None = None
+    requires_membership: bool = False
+    limit_per_customer: str | None = None
     discount_pct: Decimal | None = Field(default=None, ge=Decimal("0"), le=Decimal("100"))
     valid_from: datetime | None = None
     valid_until: datetime | None = None
     campaign_tags: list[str] = Field(default_factory=list)
+    confidence: float | None = Field(default=None, ge=0.0, le=1.0)
+    needs_review: bool = False
+    review_reason: str | None = None
     source_url: str = Field(min_length=1)
     content_hash: str = Field(min_length=8)
 
@@ -62,6 +88,15 @@ class OfferIn(BaseModel):
         """Discard a previous price that is not higher than the current price."""
         current = info.data.get("current_price")
         if value is not None and current is not None and value < current:
+            return None
+        return value
+
+    @field_validator("club_price")
+    @classmethod
+    def validate_club_price(cls, value: Decimal | None, info: ValidationInfo) -> Decimal | None:
+        """Discard a club price that is not strictly lower than the current price."""
+        current = info.data.get("current_price")
+        if value is not None and current is not None and value >= current:
             return None
         return value
 
@@ -126,11 +161,21 @@ class OfferSummaryOut(BaseModel):
 
     id: int
     store_id: int | None = None
+    channel: OfferChannel = "online"
+    campaign_key: str | None = None
+    store_scope: StoreScope = "specific"
     current_price: Decimal
     previous_price: Decimal | None = None
+    club_price: Decimal | None = None
+    club_type: str | None = None
+    requires_membership: bool = False
+    limit_per_customer: str | None = None
     discount_pct: Decimal | None = None
     valid_from: datetime | None = None
     valid_until: datetime | None = None
+    confidence: float | None = None
+    needs_review: bool = False
+    review_reason: str | None = None
     is_active: bool
     source_url: str
     collected_at: datetime
@@ -174,11 +219,21 @@ class OfferOut(BaseModel):
     supermarket_slug: str
     supermarket_name: str
     store_id: int | None = None
+    channel: OfferChannel = "online"
+    campaign_key: str | None = None
+    store_scope: StoreScope = "specific"
     current_price: Decimal
     previous_price: Decimal | None = None
+    club_price: Decimal | None = None
+    club_type: str | None = None
+    requires_membership: bool = False
+    limit_per_customer: str | None = None
     discount_pct: Decimal | None = None
     valid_from: datetime | None = None
     valid_until: datetime | None = None
+    confidence: float | None = None
+    needs_review: bool = False
+    review_reason: str | None = None
     is_active: bool
     source_url: str
     collected_at: datetime
@@ -204,11 +259,21 @@ class ComparisonOfferOut(BaseModel):
     product_id: int
     product_name: str
     store_id: int | None = None
+    channel: OfferChannel = "online"
+    campaign_key: str | None = None
+    store_scope: StoreScope = "specific"
     current_price: Decimal
     previous_price: Decimal | None = None
+    club_price: Decimal | None = None
+    club_type: str | None = None
+    requires_membership: bool = False
+    limit_per_customer: str | None = None
     discount_pct: Decimal | None = None
     valid_from: datetime | None = None
     valid_until: datetime | None = None
+    confidence: float | None = None
+    needs_review: bool = False
+    review_reason: str | None = None
     source_url: str
     collected_at: datetime
 
@@ -246,3 +311,64 @@ class PaginatedResponse[T](BaseModel):
     total: int
     limit: int
     offset: int
+
+
+class RawExtraction(BaseModel):
+    """Raw extraction record persisted in `scrape_extractions`."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int | None = None
+    scrape_run_id: int | None = None
+    supermarket_id: int | None = None
+    store_id: int | None = None
+    channel: OfferChannel = "online"
+    campaign_key: str | None = None
+    extraction_type: str
+    source_url: str
+    file_path: str | None = None
+    file_size_bytes: int | None = None
+    page_number: int | None = None
+    band_index: int | None = None
+    http_status: int | None = None
+    payload_sha256: str
+    model_name: str | None = None
+    prompt_version: str | None = None
+    parser_version: str | None = None
+    status: ExtractionStatus = "success"
+    error: str | None = None
+    html_valid_until: str | None = None
+    pdf_valid_from: str | None = None
+    pdf_valid_until: str | None = None
+    raw_payload: str
+    extracted_at: str | None = None
+
+
+class FlyerItemExtraction(BaseModel):
+    """Single product offer extracted from a flyer image band."""
+
+    name: str = Field(min_length=1)
+    brand: str | None = None
+    unit: str | None = None
+    category: str | None = None
+    regular_price: float | None = None
+    previous_price: float | None = None
+    club_price: float | None = None
+    club_type: str | None = None
+    requires_membership: bool = False
+    limit_per_customer: str | None = None
+    only_stores: list[str] = Field(default_factory=list)
+    exclude_stores: list[str] = Field(default_factory=list)
+    store_scope: StoreScope = "all"
+    confidence: float = Field(default=1.0, ge=0.0, le=1.0)
+    notes: str | None = None
+
+
+class FlyerBandExtraction(BaseModel):
+    """Structured output returned by the vision model for one flyer band."""
+
+    items: list[FlyerItemExtraction] = Field(default_factory=list)
+    pdf_valid_from: str | None = None
+    pdf_valid_until: str | None = None
+    section_notes: str | None = None
+    confidence: float = Field(default=1.0, ge=0.0, le=1.0)

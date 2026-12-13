@@ -2,6 +2,7 @@
 
 from app.collectors.base import RobotsPolicy, SupermarketCollector
 from app.collectors.jauserve.collector import JauServeCollector
+from app.collectors.jauserve.flyer_collector import JauServeFlyerCollector
 from app.collectors.registry import (
     CollectorRegistry,
     get_collector,
@@ -14,6 +15,7 @@ from app.collectors.supertonin.collector import SupertoninCollector
 __all__ = [
     "CollectorRegistry",
     "JauServeCollector",
+    "JauServeFlyerCollector",
     "RobotsPolicy",
     "SavegnagoCollector",
     "SupermarketCollector",

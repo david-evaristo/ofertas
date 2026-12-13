@@ -28,8 +28,10 @@ def test_init_db_creates_expected_tables() -> None:
         "categories",
         "products",
         "offers",
+        "offer_stores",
         "price_history",
         "scrape_runs",
+        "scrape_extractions",
     }
     conn.close()
 
@@ -127,3 +129,76 @@ def test_settings_defaults() -> None:
     settings = Settings(_env_file=None)  # type: ignore[call-arg]
     assert settings.savegnago_cep == "13563-150"
     assert settings.scraper_min_delay_seconds <= settings.scraper_max_delay_seconds
+    assert settings.jauserve_store_numbers == ["06", "07", "09", "10", "13", "18", "22", "32"]
+    assert settings.flyer_dpi == 180
+    assert settings.flyer_bands_per_page == 3
+    assert settings.flyer_overlap_ratio == 0.15
+
+
+def test_init_db_migrates_legacy_offers_columns() -> None:
+    """Add new offer columns when initializing over an older offers table."""
+    conn = connect(":memory:")
+    conn.executescript(
+        """
+        CREATE TABLE supermarkets (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            slug TEXT NOT NULL UNIQUE,
+            name TEXT NOT NULL,
+            website TEXT NOT NULL,
+            city TEXT NOT NULL,
+            created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+        );
+        CREATE TABLE stores (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            supermarket_id INTEGER NOT NULL,
+            name TEXT NOT NULL,
+            city TEXT NOT NULL,
+            region_key TEXT NOT NULL
+        );
+        CREATE TABLE categories (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            slug TEXT NOT NULL UNIQUE
+        );
+        CREATE TABLE products (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            supermarket_id INTEGER NOT NULL,
+            external_id TEXT,
+            sku_id TEXT,
+            ean TEXT,
+            name TEXT NOT NULL,
+            category_id INTEGER,
+            dedup_key TEXT NOT NULL
+        );
+        CREATE TABLE offers (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            product_id INTEGER NOT NULL,
+            store_id INTEGER,
+            current_price REAL NOT NULL,
+            previous_price REAL,
+            discount_pct REAL,
+            valid_from TEXT,
+            valid_until TEXT,
+            campaign_tags TEXT NOT NULL DEFAULT '[]',
+            is_active INTEGER NOT NULL DEFAULT 1,
+            source_url TEXT NOT NULL,
+            content_hash TEXT NOT NULL,
+            collected_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+        );
+        """
+    )
+    init_db(conn)
+    columns = {str(row["name"]) for row in conn.execute("PRAGMA table_info(offers)").fetchall()}
+    assert {
+        "channel",
+        "campaign_key",
+        "store_scope",
+        "club_price",
+        "club_type",
+        "requires_membership",
+        "limit_per_customer",
+        "confidence",
+        "needs_review",
+        "review_reason",
+    }.issubset(columns)
+    conn.close()

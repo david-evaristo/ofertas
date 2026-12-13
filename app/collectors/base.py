@@ -1,6 +1,7 @@
 """Base collector interface and strict `robots.txt` enforcement."""
 
 import logging
+import sqlite3
 from abc import ABC, abstractmethod
 from typing import ClassVar
 from urllib.parse import urljoin, urlparse
@@ -9,7 +10,7 @@ from protego import Protego
 
 from app.config import Settings, get_settings
 from app.domain.exceptions import CollectorError, RobotsDisallowedError
-from app.domain.schemas import RawOffer
+from app.domain.schemas import RawExtraction, RawOffer
 
 logger = logging.getLogger(__name__)
 
@@ -58,6 +59,21 @@ class SupermarketCollector(ABC):
         """Store the settings used for the collection run."""
         self.settings = settings or get_settings()
         self.complete = True
+        self.extractions: list[RawExtraction] = []
+
+    @property
+    def supermarket_slug(self) -> str:
+        """Return the catalog supermarket slug associated with this collector."""
+        return self.slug
+
+    def bind_run_context(
+        self,
+        conn: sqlite3.Connection,
+        supermarket_id: int,
+        run_id: int,
+    ) -> None:
+        """Optionally bind database context for incremental extraction persistence."""
+        return None
 
     @property
     @abstractmethod
