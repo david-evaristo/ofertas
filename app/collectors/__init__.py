@@ -10,6 +10,7 @@ from app.collectors.registry import (
     registry,
 )
 from app.collectors.savegnago.collector import SavegnagoCollector
+from app.collectors.savegnago.flyer_collector import SavegnagoFlyerCollector
 from app.collectors.supertonin.collector import SupertoninCollector
 
 __all__ = [
@@ -18,6 +19,7 @@ __all__ = [
     "JauServeFlyerCollector",
     "RobotsPolicy",
     "SavegnagoCollector",
+    "SavegnagoFlyerCollector",
     "SupermarketCollector",
     "SupertoninCollector",
     "get_collector",
