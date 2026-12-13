@@ -73,6 +73,10 @@ _MULTIPACK_TOKEN_RE = re.compile(
     r"\b\d+\s*[xX]\s*\d+(?:[.,]\d+)?\s*(?:kg|g|mg|ml|lt|l|litros?)\b",
     re.IGNORECASE,
 )
+_COMPLEX_MEASURE_HINT_RE = re.compile(
+    r"\b(?:ou|combo|kit)\b|\d+(?:[.,]\d+)?\s*(?:kg|g|mg|ml|lt|l)\s*/\s*\d+",
+    re.IGNORECASE,
+)
 
 _NORMALIZATION_PROMPT = """
 You are normalizing Brazilian supermarket product titles for cross-supermarket price comparison.
@@ -172,13 +176,25 @@ def _reconcile_item(
 ) -> NormalizedProductItem:
     """Apply deterministic guards on top of an LLM or rule-based normalization."""
     det_measure = extract_measure(product.name, product.unit)
-    if det_measure is not None:
-        base_unit: BaseUnit | None = det_measure.base_unit
-        base_quantity: float | None = float(det_measure.base_quantity)
+    llm_measure = normalize_measure_pair(item.base_unit, item.base_quantity)
+    combined_text = f"{product.name} {product.unit}".strip()
+    is_generic_un_fallback = (
+        det_measure is not None
+        and det_measure.base_unit == "un"
+        and det_measure.base_quantity == 1
+    )
+    has_complex_hint = _COMPLEX_MEASURE_HINT_RE.search(combined_text) is not None
+    if llm_measure is not None and (
+        det_measure is None or is_generic_un_fallback or has_complex_hint
+    ):
+        base_unit: BaseUnit | None = llm_measure.base_unit
+        base_quantity: float | None = float(llm_measure.base_quantity)
+    elif det_measure is not None:
+        base_unit = det_measure.base_unit
+        base_quantity = float(det_measure.base_quantity)
     else:
-        llm_measure = normalize_measure_pair(item.base_unit, item.base_quantity)
-        base_unit = llm_measure.base_unit if llm_measure is not None else None
-        base_quantity = float(llm_measure.base_quantity) if llm_measure is not None else None
+        base_unit = None
+        base_quantity = None
 
     canonical_item = _normalize_key_part(item.canonical_item) or _normalize_key_part(product.name)
     canonical_label = clean_html(item.canonical_label) or product.name

@@ -47,8 +47,9 @@ def normalize_ean(value: str | None) -> str | None:
     """Validate and normalize a GTIN/EAN barcode, returning None when invalid.
 
     Accepts GTIN-8, UPC-12, EAN-13, and GTIN-14 codes with valid check digits,
-    rejects all-zero placeholders and in-store variable-weight EAN-13 prefixes
-    starting with ``2``, and pads UPC-12 codes to 13 digits.
+    rejects all-zero placeholders, in-store variable-weight EAN-13 prefixes
+    starting with ``2``, and restricted/internal GTIN-8 prefixes (``00``, ``02``,
+    ``2``), and pads UPC-12 codes to 13 digits.
     """
     if not value:
         return None
@@ -57,6 +58,8 @@ def normalize_ean(value: str | None) -> str | None:
     if len(digits) not in _VALID_GTIN_LENGTHS or set(digits) == {"0"}:
         return None
     if len(digits) == 13 and digits.startswith("2"):
+        return None
+    if len(digits) == 8 and digits.startswith(("00", "02", "2")):
         return None
 
     total = sum(

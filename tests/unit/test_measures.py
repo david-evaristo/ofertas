@@ -4,7 +4,12 @@ from decimal import Decimal
 
 import pytest
 
-from app.processing.measures import compute_unit_price, extract_measure, normalize_measure_pair
+from app.processing.measures import (
+    compute_unit_price,
+    extract_linear_dimensions_cm,
+    extract_measure,
+    normalize_measure_pair,
+)
 
 
 @pytest.mark.parametrize(
@@ -19,6 +24,13 @@ from app.processing.measures import compute_unit_price, extract_measure, normali
         ("Papel Higienico Neve 12 rolos", "un", "un", Decimal("12")),
         ("Contra File Bovino", "kg", "kg", Decimal("1")),
         ("Abacaxi Perola", "un", "un", Decimal("1")),
+        ("Cerveja Brahma 350ml com 12 unidades", "un", "l", Decimal("4.2")),
+        ("Creme Dental Colgate 70g com 3 unidades", "un", "kg", Decimal("0.21")),
+        ("Papel higienico leve 16 pague 15 rolos", "un", "un", Decimal("16")),
+        ("Sabonete Dove 90g leve 3 pague 2", "un", "kg", Decimal("0.27")),
+        ("Jogo de tacas para sorvete Austin", "250ml com 6 unidades", "un", Decimal("6")),
+        ("Castanha Para Raiz Do Bem140G Sem Casca", "140g", "kg", Decimal("0.14")),
+        ("Nozes Raiz Bem 95Gg Sem casca", "un", "kg", Decimal("0.095")),
     ],
 )
 def test_extract_measure_parses_common_formats(
@@ -56,3 +68,10 @@ def test_normalize_measure_pair() -> None:
     assert valid.base_quantity == Decimal("0.5")
     assert normalize_measure_pair("ml", 500) is None
     assert normalize_measure_pair("kg", 0) is None
+
+
+def test_extract_linear_dimensions_cm() -> None:
+    """Extract normalized centimeter dimensions from product names."""
+    assert extract_linear_dimensions_cm("Frigideira Tramontina Loreto 28cm") == (Decimal("28"),)
+    assert extract_linear_dimensions_cm("Prato de vidro Star fundo 23,5cm") == (Decimal("23.5"),)
+    assert extract_linear_dimensions_cm("Arroz Branco 5kg") == ()
