@@ -202,6 +202,8 @@ class JauServeFlyerCollector(SupermarketCollector):
                     bands_per_page=self.settings.flyer_bands_per_page,
                     overlap_ratio=self.settings.flyer_overlap_ratio,
                 )
+                # Invoke the vision model (Gemini) only for uncached or failed bands;
+                # previously succeeded bands are reused from `scrape_extractions`.
                 band_results = await extract_flyer_bands_with_cache(
                     bands,
                     extractor=extractor,
