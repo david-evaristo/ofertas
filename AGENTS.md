@@ -16,7 +16,7 @@
 
 - Roadmap e contrato da API/schema: `docs/plan/plano_completo_do_projeto.md`. Leia antes de construir qualquer fase pendente.
 - Fases 1 a 6 concluídas: fundação, processamento, repositórios, API REST, coletor Savegnago e ingestão/CLI. O fluxo completo e o schema estão implementados e testados.
-- Coletores implementados: `savegnago`, `jauserve` e `supertonin`. O Super Tonin coleta a loja de São Carlos (`cd-8`) via API VipCommerce.
+- Coletores implementados: `savegnago`, `savegnago-physical`, `jauserve`, `jauserve-physical` e `supertonin`. O Super Tonin coleta a loja de São Carlos (`cd-8`) via API VipCommerce.
 - `app/services/ingestion.py` orquestra coletor -> normalização -> persistência e audita cada execução em `scrape_runs`; `app/cli.py` expõe `init-db`, `collect <slug>` e `status`.
 - Não invente arquivos fora da estrutura do plano.
 - A arquitetura é unidirecional: coletor -> `RawOffer` -> processamento -> `OfferIn` -> SQLite -> FastAPI somente leitura. A API nunca deve abrir navegador; a coleta roda apenas via CLI.
@@ -33,6 +33,7 @@
 - Fixtures do Super Tonin: `tests/fixtures/supertonin_offers.json` (página de ofertas) e `tests/fixtures/supertonin_tree.json` (árvore de categorias). Os testes do coletor usam páginas falsas (`_FakeApiPage`/`_FakeSitePage`) e nunca acessam a rede.
 - O coletor deve validar toda URL contra o `robots.txt`; o pacote `protego` já está em `pyproject.toml`/`uv.lock`.
 - O Savegnago é VTEX GraphQL (`operationName=Products`). Campos do payload: `productId`, `items[0].{itemId,ean,measurementUnit,images,sellers}`, `sellers[0].commertialOffer.{Price,ListPrice,PriceValidUntil}` (a grafia do VTEX é `commertialOffer`), `productClusters[].name`, `categories` como array de caminhos. O CEP/região afeta os preços, então as requisições precisam do `state.json` armazenado.
+- O coletor `savegnago-physical` coleta os tabloides PDF de São Carlos em `https://www.savegnago.com.br/saocarlos` (PDFs em `imagens.savegnagoonline.com.br`) usando `httpx` + `pymupdf` + Gemini Structured Output (`prompt_version = "savegnago-v1"`), separando preços regulares vs. `save_ganhe`/`nosso_cartao`, ofertas progressivas (`Levando N unid.`), lojas físicas `29,33,35` em `offer_stores` e enriquecimento determinístico de `ean`/`image_url` a partir do catálogo VTEX online no SQLite.
 - O Super Tonin é um SPA Angular da VipCommerce. A API fica em `https://services.vipcommerce.com.br/api-admin/v1/org/346` e exige `Authorization: Bearer <token>`, `domainkey: supertonin.com.br`, `organizationid: 346` e `sessao-id`. O WAF (Azion) bloqueia `fetch`/XHR fora do navegador: capture os headers navegando `/ofertas` com Playwright (`set_extra_http_headers`) e pagine por navegação de página. A loja de São Carlos é o CD `8`.
 - No Super Tonin, `preco` é o preço normal. Oferta com `quantidade_minima <= 1` usa `oferta.preco_oferta` como atual e `oferta.preco_antigo` como anterior quando maior. Oferta com `quantidade_minima > 1` mantém o preço normal e vira tag de campanha (`{pct}% a partir da {n}ª unidade`), sem desconto artificial. Produtos trazem só `classificacao_mercadologica_id`; a árvore de categorias é carregada uma vez por execução e convertida em caminhos `Departamento/Seção`.
 
