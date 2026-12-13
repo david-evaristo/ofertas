@@ -171,10 +171,16 @@ def test_normalize_ean_validates_and_normalizes_gtin() -> None:
     assert normalize_ean(" 7894-0000-5072-0 ") == "7894000050720"
     assert normalize_ean("736532813084") == "0736532813084"
     assert normalize_ean("78910003") == "78910003"
+    assert normalize_ean("50196135") == "50196135"
     assert normalize_ean("17894000050727") == "17894000050727"
     assert normalize_ean("0") is None
     assert normalize_ean("0000000000000") is None
     assert normalize_ean("2000000000004") is None
+    assert normalize_ean("00014403") is None
+    assert normalize_ean("00012140") is None
+    assert normalize_ean("00001113") is None
+    assert normalize_ean("02000008") is None
+    assert normalize_ean("20000004") is None
     assert normalize_ean("7894000050721") is None
     assert normalize_ean("abc") is None
     assert normalize_ean(None) is None

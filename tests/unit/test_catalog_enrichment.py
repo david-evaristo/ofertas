@@ -14,9 +14,14 @@ from app.persistence.repositories import (
 )
 from app.processing.catalog_enrichment import (
     CatalogMetadata,
+    build_catalog_index,
     enrich_missing_eans_in_db,
     enrich_offers_from_online_catalog,
+    extract_brand_tokens,
+    is_ean_expected,
+    is_multi_variant_offer,
     load_online_catalog_metadata,
+    resolve_catalog_match,
 )
 from app.processing.normalizer import make_dedup_key
 from app.services.ingestion import ingest_raw_offers
@@ -247,3 +252,130 @@ def test_load_online_catalog_metadata_across_all_supermarkets_and_backfill(
         (sm_b,),
     ).fetchone()
     assert row["ean"] == "7891000100103"
+
+
+def test_is_multi_variant_offer_detects_alternatives_without_c_slash_false_positives() -> None:
+    """Detect multi-SKU offers across name, unit, and brand while allowing `c/6` packs."""
+    assert is_multi_variant_offer("Panettone Casa Suica frutas ou gotas de chocolate") is True
+    assert is_multi_variant_offer("Linguica suina Seara", unit="500g ou 600g") is True
+    assert is_multi_variant_offer("Bitter", brand="Campari/Aperol") is True
+    assert is_multi_variant_offer("Cerveja", unit="748ml/750ml") is True
+    assert is_multi_variant_offer("Iogurte Grego Vigor sabores 90g") is True
+    assert is_multi_variant_offer("Absorvente Sym Suave c/8 Unidades", unit="c/8") is False
+    assert is_multi_variant_offer("Arroz Branco Tipo 1 5kg", unit="5kg", brand="Camil") is False
+
+
+def test_catalog_enrichment_blocks_multi_variant_ean_and_variant_mismatches() -> None:
+    """Reject multi-variant EANs, refil/aparelho, aerosol/locao, and cm mismatches."""
+    catalog = [
+        CatalogMetadata(
+            name="Panetone Gotas de Chocolate 400g Casa Suica",
+            brand="Casa Suica",
+            dedup_key=make_dedup_key("Panetone Casa Suica frutas ou gotas", "Casa Suica", "400g"),
+            ean="7896000111111",
+            image_url="https://img.example.com/panetone.jpg",
+        ),
+        CatalogMetadata(
+            name="Repelente Eletrico Liquido SBP 45 Noites Aparelho + Refil",
+            brand="SBP",
+            dedup_key=make_dedup_key(
+                "Repelente Eletrico Liquido SBP 45 Noites Aparelho + Refil",
+                "SBP",
+                "un",
+            ),
+            ean="7896000222222",
+            image_url="https://img.example.com/sbp.jpg",
+        ),
+        CatalogMetadata(
+            name="Repelente Family Care Locao 200ml",
+            brand="Repelex",
+            dedup_key=make_dedup_key("Repelente Family Care Locao 200ml", "Repelex", "200ml"),
+            ean="7896000333333",
+            image_url="https://img.example.com/repelex.jpg",
+        ),
+        CatalogMetadata(
+            name="Frigideira Aluminio Tramontina Antiaderente Loreto 24cm Verm",
+            brand="Tramontina",
+            dedup_key=make_dedup_key("Frigideira Tramontina Loreto 24cm", "Tramontina", "un"),
+            ean="7896000444444",
+            image_url="https://img.example.com/loreto24.jpg",
+        ),
+        CatalogMetadata(
+            name="Panetone Chocolate Savegnago 400g",
+            brand="Savegnago",
+            dedup_key=make_dedup_key("Panetone Chocolate Savegnago 400g", "Savegnago", "400g"),
+            ean="7896000555555",
+            image_url="https://img.example.com/sav-panetone.jpg",
+        ),
+    ]
+    index = build_catalog_index(catalog)
+
+    # Multi-variant blocked even when dedup_key matches Layer 1A
+    multi_res = resolve_catalog_match(
+        name="Panettone Casa Suica frutas ou gotas",
+        brand="Casa Suica",
+        unit="400g",
+        index=index,
+        allow_representative_image=False,
+    )
+    assert multi_res is None
+
+    # Refil vs Aparelho blocked
+    assert (
+        resolve_catalog_match(
+            name="Inseticida eletrico SBP 45 noites refil",
+            brand="SBP",
+            unit="un",
+            index=index,
+        )
+        is None
+    )
+
+    # Aerosol vs Locao blocked
+    assert (
+        resolve_catalog_match(
+            name="Repelente aerosol Repelex 200ml",
+            brand="Repelex",
+            unit="200ml",
+            index=index,
+        )
+        is None
+    )
+
+    # 28cm vs 24cm blocked
+    assert (
+        resolve_catalog_match(
+            name="Frigideira Tramontina Loreto 28cm",
+            brand="Tramontina",
+            unit="un",
+            index=index,
+        )
+        is None
+    )
+
+    # Private-label Savegnago preserved + panettone->panetone canonicalization
+    own_brand = resolve_catalog_match(
+        name="Panettone Savegnago Chocolate 400g",
+        brand="Savegnago",
+        unit="400g",
+        supermarket_slug="savegnago",
+        index=index,
+    )
+    assert own_brand is not None
+    assert own_brand.ean == "7896000555555"
+
+    # Mixed brand drops store token only when another brand is present
+    assert extract_brand_tokens("Poli Savegnago", supermarket_slug="savegnago") == {"poli"}
+    assert extract_brand_tokens("Savegnago", supermarket_slug="savegnago") == {"savegnago"}
+
+
+def test_is_ean_expected_distinguishes_branded_kg_from_unbranded_bulk() -> None:
+    """Keep branded kg items eligible while excluding unbranded bulk and multi-variant."""
+    assert is_ean_expected("Peru temperado Seara", brand="Seara", unit="kg") is True
+    assert is_ean_expected("Contra file bovino", brand=None, unit="kg") is False
+    assert is_ean_expected("Mussarela fatiada", brand=None, unit="100g") is False
+    assert (
+        is_ean_expected("Banana nanica", brand=None, unit="un", category_name="Hortifruti")
+        is False
+    )
+    assert is_ean_expected("Panettone frutas ou gotas", brand="Casa Suica", unit="400g") is False

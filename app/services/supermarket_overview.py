@@ -5,6 +5,7 @@ from dataclasses import dataclass
 
 from app.collectors.registry import registered_slugs
 from app.persistence.repositories import ScrapeRunRecord
+from app.processing.catalog_enrichment import is_ean_expected
 from app.services.catalog_stats import catalog_counts
 
 
@@ -20,6 +21,7 @@ class SupermarketOverview:
     active_offers: int
     last_run: ScrapeRunRecord | None
     active_products: int = 0
+    active_ean_eligible: int = 0
     active_with_ean: int = 0
     active_with_image: int = 0
     active_standardized: int = 0
@@ -141,6 +143,24 @@ def _overview_for_slug(conn: sqlite3.Connection, slug: str) -> SupermarketOvervi
         "SELECT COUNT(*) AS total FROM catalog_reference WHERE supermarket_slug = ?",
         (lookup_slug,),
     ).fetchone()["total"]
+    active_rows = conn.execute(
+        f"""
+        SELECT p.name, p.brand, p.unit, c.name AS category_name
+        FROM products p
+        LEFT JOIN categories c ON c.id = p.category_id
+        WHERE p.supermarket_id = ?
+          AND EXISTS (
+              SELECT 1 FROM offers o
+              WHERE o.product_id = p.id AND o.is_active = 1 {channel_clause}
+          )
+        """,
+        (supermarket_id,),
+    ).fetchall()
+    ean_eligible = sum(
+        1
+        for r in active_rows
+        if is_ean_expected(str(r["name"]), r["brand"], str(r["unit"]), r["category_name"])
+    )
 
     display_name = (
         f"{supermarket['name']} (Physical)" if is_physical else str(supermarket["name"])
@@ -154,6 +174,7 @@ def _overview_for_slug(conn: sqlite3.Connection, slug: str) -> SupermarketOvervi
         active_offers=int(offers["offers"]),
         last_run=_latest_run(conn, supermarket_id),
         active_products=int(coverage["active_products"] or 0),
+        active_ean_eligible=ean_eligible,
         active_with_ean=int(coverage["with_ean"] or 0),
         active_with_image=int(coverage["with_image"] or 0),
         active_standardized=int(coverage["standardized"] or 0),
@@ -216,6 +237,21 @@ def global_overview(conn: sqlite3.Connection) -> SupermarketOverview:
         """
     ).fetchone()
     ref_count = conn.execute("SELECT COUNT(*) AS total FROM catalog_reference").fetchone()["total"]
+    active_rows = conn.execute(
+        """
+        SELECT p.name, p.brand, p.unit, c.name AS category_name
+        FROM products p
+        LEFT JOIN categories c ON c.id = p.category_id
+        WHERE EXISTS (
+            SELECT 1 FROM offers o WHERE o.product_id = p.id AND o.is_active = 1
+        )
+        """
+    ).fetchall()
+    ean_eligible = sum(
+        1
+        for r in active_rows
+        if is_ean_expected(str(r["name"]), r["brand"], str(r["unit"]), r["category_name"])
+    )
     return SupermarketOverview(
         slug=None,
         name="Todos",
@@ -225,6 +261,7 @@ def global_overview(conn: sqlite3.Connection) -> SupermarketOverview:
         active_offers=counts["active_offers"],
         last_run=_global_last_run(conn),
         active_products=int(coverage["active_products"] or 0),
+        active_ean_eligible=ean_eligible,
         active_with_ean=int(coverage["with_ean"] or 0),
         active_with_image=int(coverage["with_image"] or 0),
         active_standardized=int(coverage["standardized"] or 0),

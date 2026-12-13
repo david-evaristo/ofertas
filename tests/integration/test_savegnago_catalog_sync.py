@@ -224,3 +224,75 @@ async def test_sync_savegnago_catalog_respects_dry_run_and_limit(
     assert dry_report.pdp_fetched == 0
     assert limit_report.pdp_fetched == 0
     assert conn.execute("SELECT COUNT(*) FROM catalog_reference").fetchone()[0] == 0
+
+
+async def test_sync_savegnago_catalog_rejects_mismatched_pdp_but_keeps_reference(
+    conn: sqlite3.Connection,
+    tmp_path: Path,
+) -> None:
+    """Reject applying mismatched PDP to `products` while still recording `catalog_reference`."""
+    (p_kibon,) = _seed_savegnago_products(
+        conn,
+        [("Sorvete Kibon", "Kibon", "1,5L", None)],
+    )
+    sitemap_index_xml = """<?xml version="1.0" encoding="UTF-8"?>
+    <sitemapindex><sitemap><loc>https://www.savegnago.com.br/sitemap/product-0.xml</loc></sitemap></sitemapindex>
+    """
+    product_sitemap_xml = """<?xml version="1.0" encoding="UTF-8"?>
+    <urlset><url><loc>https://www.savegnago.com.br/sorvete-kibon-mini-eskibon/p</loc></url></urlset>
+    """
+    pdp_html = """
+    <html><body><script>
+    __STATE__ = {
+      "Product:kibon": {
+        "productId": "999",
+        "productName": "Sorvete Kibon Mini Eskibon Classico 135ML",
+        "brand": "Kibon"
+      },
+      "Product:kibon.items.0": {
+        "itemId": "888",
+        "ean": "7891000100103",
+        "measurementUnit": "un"
+      }
+    };
+    </script></body></html>
+    """
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if url.endswith("/robots.txt"):
+            return httpx.Response(200, text="User-agent: *\nAllow: /\n")
+        if url.endswith("/sitemap.xml"):
+            return httpx.Response(200, text=sitemap_index_xml)
+        if url.endswith("/sitemap/product-0.xml"):
+            return httpx.Response(200, text=product_sitemap_xml)
+        if url.endswith("/sorvete-kibon-mini-eskibon/p"):
+            return httpx.Response(200, text=pdp_html)
+        raise AssertionError(f"Unexpected URL: {url}")
+
+    settings = Settings(
+        _env_file=None,  # type: ignore[call-arg]
+        savegnago_sitemap_cache_path=tmp_path / "sitemap_cache.json",
+        savegnago_pdp_min_delay_seconds=0.0,
+        savegnago_pdp_max_delay_seconds=0.0,
+    )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        report = await sync_savegnago_catalog(conn, settings, http_client=client)
+
+    assert report.pdp_fetched == 1
+    assert report.pdp_rejected == 1
+    assert report.reference_upserted == 1
+    assert report.products_updated == 0
+
+    row = conn.execute(
+        "SELECT ean, enrichment_status FROM products WHERE id = ?",
+        (p_kibon,),
+    ).fetchone()
+    assert row["ean"] is None
+    assert row["enrichment_status"] == "pending"
+
+    ref = conn.execute(
+        "SELECT ean, name FROM catalog_reference WHERE ean = '7891000100103'"
+    ).fetchone()
+    assert ref is not None
+    assert ref["name"] == "Sorvete Kibon Mini Eskibon Classico 135ML"

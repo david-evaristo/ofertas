@@ -14,6 +14,7 @@ from app.services.enrichment import (
     LookupMatch,
     enrich_active_products,
     match_openfoodfacts_candidates,
+    revalidate_enriched_products,
 )
 from app.services.ingestion import ingest_raw_offers
 
@@ -200,3 +201,141 @@ def test_enrich_active_products_uses_local_then_remote_and_caches_status(
         lookup=fake_lookup,
     )
     assert second.active_products_checked == 0
+
+
+def test_revalidate_enriched_products_cleans_invalid_matches_and_preserves_local_media(
+    conn: sqlite3.Connection,
+) -> None:
+    """Reset invalid matched products while preserving `/api/media/...` and valid matches."""
+    sm_id = SupermarketRepository(conn).upsert("savegnago", "Savegnago", "https://sav.test", "SC")
+    store_id = StoreRepository(conn).upsert(sm_id, "s1", "Sav SC", "SC")
+    run_id = ScrapeRunRepository(conn).start(sm_id, store_id)
+    ingest_raw_offers(
+        conn,
+        [
+            RawOffer(
+                supermarket_slug="savegnago",
+                store_region_key="s1",
+                channel="physical",
+                name="Arroz Camil Tipo 1 5kg",
+                brand="Camil",
+                unit="5kg",
+                ean="7896104995594",
+                image_url="https://sav.test/arroz.jpg",
+                raw_current_price="25.90",
+                source_url="https://sav.test/flyer.pdf",
+            ),
+            RawOffer(
+                supermarket_slug="savegnago",
+                store_region_key="s1",
+                channel="physical",
+                name="Sorvete Kibon",
+                brand="Kibon",
+                unit="1,5L",
+                ean="7891000100103",
+                image_url="https://sav.test/mini-eskibon.jpg",
+                raw_current_price="19.90",
+                source_url="https://sav.test/flyer.pdf",
+            ),
+            RawOffer(
+                supermarket_slug="savegnago",
+                store_region_key="s1",
+                channel="physical",
+                name="Panettone Casa Suica frutas ou gotas de chocolate",
+                brand="Casa Suica",
+                unit="400g",
+                ean="7896000111111",
+                image_url="/api/media/savegnago/panettone.png",
+                raw_current_price="14.90",
+                source_url="https://sav.test/flyer.pdf",
+            ),
+            RawOffer(
+                supermarket_slug="savegnago",
+                store_region_key="s1",
+                channel="physical",
+                name="Cesta de Natal Master",
+                brand="Savegnago",
+                unit="un",
+                ean=None,
+                raw_current_price="99.90",
+                source_url="https://sav.test/flyer.pdf",
+            ),
+        ],
+        supermarket_slug="savegnago",
+        store_region_key="s1",
+        supermarket_id=sm_id,
+        store_id=store_id,
+        run_id=run_id,
+        default_channel="physical",
+    )
+    conn.execute(
+        "UPDATE products SET ean = '00014403' WHERE name = 'Cesta de Natal Master'"
+    )
+    cesta_id = int(
+        conn.execute(
+            "SELECT id FROM products WHERE name = 'Cesta de Natal Master'"
+        ).fetchone()[0]
+    )
+    conn.execute(
+        "UPDATE products SET enrichment_status = 'matched' WHERE supermarket_id = ?",
+        (sm_id,),
+    )
+    conn.execute(
+        """
+        INSERT INTO catalog_reference (
+            supermarket_slug, ean, name, brand, unit, image_url, product_url, dedup_key, source
+        ) VALUES
+        ('savegnago', '7896104995594', 'Arroz Camil Tipo 1 5kg', 'Camil', '5kg',
+         'https://sav.test/arroz.jpg', 'https://sav.test/arroz/p', 'ref-arroz', 'sitemap_pdp'),
+        ('savegnago', '7891000100103', 'Sorvete Kibon Mini Eskibon Classico 135ML',
+         'Kibon', 'un', 'https://sav.test/mini-eskibon.jpg',
+         'https://sav.test/eskibon/p', 'ref-eskibon', 'sitemap_pdp')
+        """
+    )
+    conn.commit()
+
+    dry = revalidate_enriched_products(conn, supermarkets=["savegnago"], dry_run=True)
+    assert dry.products_checked == 4
+    assert dry.products_rejected == 3
+    assert dry.images_cleared == 1
+
+    kibon_before = conn.execute(
+        "SELECT ean, enrichment_status FROM products WHERE name = 'Sorvete Kibon'"
+    ).fetchone()
+    assert kibon_before["ean"] == "7891000100103"
+    assert kibon_before["enrichment_status"] == "matched"
+
+    real = revalidate_enriched_products(conn, supermarkets=["savegnago"], dry_run=False)
+    assert real.products_rejected == 3
+    assert real.images_cleared == 1
+
+    arroz = conn.execute(
+        "SELECT ean, enrichment_status FROM products WHERE name = 'Arroz Camil Tipo 1 5kg'"
+    ).fetchone()
+    assert arroz["ean"] == "7896104995594"
+    assert arroz["enrichment_status"] == "matched"
+
+    kibon = conn.execute(
+        "SELECT ean, image_url, enrichment_status FROM products WHERE name = 'Sorvete Kibon'"
+    ).fetchone()
+    assert kibon["ean"] is None
+    assert kibon["image_url"] is None
+    assert kibon["enrichment_status"] == "pending"
+
+    panettone = conn.execute(
+        """
+        SELECT ean, image_url, enrichment_status
+        FROM products
+        WHERE name = 'Panettone Casa Suica frutas ou gotas de chocolate'
+        """
+    ).fetchone()
+    assert panettone["ean"] is None
+    assert panettone["image_url"] == "/api/media/savegnago/panettone.png"
+    assert panettone["enrichment_status"] == "pending"
+
+    cesta = conn.execute(
+        "SELECT ean, enrichment_status FROM products WHERE id = ?",
+        (cesta_id,),
+    ).fetchone()
+    assert cesta["ean"] is None
+    assert cesta["enrichment_status"] == "pending"

@@ -18,11 +18,9 @@ from app.collectors.registry import registry
 from app.collectors.savegnago.flyer_parser import (
     SAVEGNAGO_EXTRACTION_PROMPT,
     SAVEGNAGO_PROMPT_VERSION,
-    enrich_offers_from_catalog,
     extract_dates_from_pdf_text,
     extract_pdf_text,
     filter_enabled_campaigns,
-    load_vtex_catalog_metadata,
     merged_items_to_raw_offers,
     parse_flyer_listing_html,
 )
@@ -30,6 +28,10 @@ from app.config import Settings
 from app.domain.exceptions import CollectorError
 from app.domain.schemas import RawExtraction, RawOffer
 from app.persistence.repositories import ScrapeExtractionRepository
+from app.processing.catalog_enrichment import (
+    enrich_offers_from_online_catalog,
+    load_online_catalog_metadata,
+)
 from app.processing.flyer_extractor import (
     BandExtractionSummary,
     CollectionTelemetry,
@@ -336,8 +338,8 @@ class SavegnagoFlyerCollector(SupermarketCollector):
             if removed_pdfs:
                 logger.info("Removed %d expired flyer PDF(s) from cache", removed_pdfs)
             if self._conn is not None and self._supermarket_id is not None and all_offers:
-                catalog = load_vtex_catalog_metadata(self._conn, self._supermarket_id)
-                enriched_offers = enrich_offers_from_catalog(all_offers, catalog)
+                catalog = load_online_catalog_metadata(self._conn, self._supermarket_id)
+                enriched_offers = enrich_offers_from_online_catalog(all_offers, catalog)
                 matched, ean_added, image_added = compute_enrichment_counts(
                     all_offers,
                     enriched_offers,
