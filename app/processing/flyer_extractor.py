@@ -148,14 +148,13 @@ def log_campaign_start(
 ) -> None:
     """Log the start of a physical flyer campaign."""
     target_logger.info(
-        "[campaign %d/%d] Starting campaign=%s title=%r valid_until=%s url=%s",
+        "[campaign %d/%d] %s (valid_until=%s)",
         index,
         total,
         campaign_key,
-        title,
         valid_until or "unknown",
-        pdf_url,
     )
+    target_logger.debug("[%s] title=%r url=%s", campaign_key, title, pdf_url)
 
 
 def log_campaign_pdf_ready(
@@ -174,14 +173,18 @@ def log_campaign_pdf_ready(
     """Log downloaded/cached PDF details and return the page count."""
     page_count = len({band.page_number for band in bands})
     target_logger.info(
-        "[%s] PDF ready: sha256=%s size=%s pdf_cache=%s pages=%d bands=%d "
-        "(%ddpi %s) download=%.2fs slice=%.2fs",
+        "[%s] PDF %s | %s | %dp %db | %.2fs",
         campaign_key,
-        sha256[:8],
-        _format_size_mb(size_bytes),
         "hit" if pdf_cached else "miss",
+        _format_size_mb(size_bytes),
         page_count,
         len(bands),
+        download_seconds + slice_seconds,
+    )
+    target_logger.debug(
+        "[%s] PDF meta: sha256=%s dpi=%d format=%s download=%.2fs slice=%.2fs",
+        campaign_key,
+        sha256[:8],
         dpi,
         image_format,
         download_seconds,
@@ -380,31 +383,26 @@ async def extract_flyer_bands_with_cache(
 
     total_bands = len(bands)
     cached_count = len(results)
-    sha_short = payload_sha256[:8]
     if pending_bands:
         fresh_count = len(pending_bands) - resumed_failed_count
+        retry_note = f", retry={resumed_failed_count}" if resumed_failed_count else ""
         logger.info(
-            "[%s] Band cache: %d/%d cached, %d pending (retrying_failed=%d, fresh=%d) "
-            "| model=%s prompt=%s sha256=%s",
+            "[%s] Band cache: %d/%d cached, %d pending (fresh=%d%s) | %s",
             campaign_key,
             cached_count,
             total_bands,
             len(pending_bands),
-            resumed_failed_count,
             fresh_count,
+            retry_note,
             extractor.model_name,
-            extractor.prompt_version,
-            sha_short,
         )
     else:
         logger.info(
-            "[%s] Band cache: HIT (%d/%d cached, 0 LLM calls) | model=%s prompt=%s sha256=%s",
+            "[%s] Band cache: HIT (%d/%d cached, 0 LLM calls) | %s",
             campaign_key,
             cached_count,
             total_bands,
             extractor.model_name,
-            extractor.prompt_version,
-            sha_short,
         )
 
     completed_count = cached_count
@@ -434,7 +432,7 @@ async def extract_flyer_bands_with_cache(
             completed_count += 1
             llm_calls += 1
             logger.info(
-                "[%s] Band %d/%d done (p%db%d): items=%d elapsed=%.2fs source=llm",
+                "[%s] Band %d/%d (p%db%d): %d items in %.2fs",
                 campaign_key,
                 completed_count,
                 total_bands,
@@ -779,20 +777,25 @@ def log_campaign_summary(
             f"{reason}: {count}" for reason, count in sorted(summary.review_reasons.items())
         )
         reasons_text = f" ({formatted})"
+    valid_from_short = summary.valid_from[:10] if summary.valid_from else "?"
+    valid_until_short = summary.valid_until[:10] if summary.valid_until else "?"
     valid_range = (
-        f"{summary.valid_from or '?'}..{summary.valid_until or '?'}"
+        f"{valid_from_short}..{valid_until_short}"
         if (summary.valid_from or summary.valid_until)
         else "unknown"
     )
+    extra_skips = ""
+    if summary.skipped_store_scope:
+        extra_skips += f" skipped_store={summary.skipped_store_scope}"
+    if summary.skipped_online_only:
+        extra_skips += " online_only=True"
     target_logger.info(
-        "[%s] Campaign finished: raw_items=%d merged=%d offers=%d skipped_store=%d "
-        "online_only=%s needs_review=%d%s valid=%s elapsed=%.2fs",
+        "[%s] Done: raw=%d merged=%d offers=%d%s review=%d%s valid=%s (%.2fs)",
         summary.campaign_key,
         summary.raw_items,
         summary.merged_items,
         summary.offers_emitted,
-        summary.skipped_store_scope,
-        summary.skipped_online_only,
+        extra_skips,
         summary.needs_review_count,
         reasons_text,
         valid_range,

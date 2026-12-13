@@ -481,9 +481,9 @@ async def test_extract_flyer_bands_logs_cache_and_band_counters(
         )
 
     messages = "\n".join(record.getMessage() for record in caplog.records)
-    assert "[camp-log] Band cache: 1/3 cached, 2 pending (retrying_failed=1, fresh=1)" in messages
-    assert "Band 2/3 done (p1b1): items=1" in messages
-    assert "Band 3/3 done (p1b2): items=0" in messages
+    assert "[camp-log] Band cache: 1/3 cached, 2 pending (fresh=1, retry=1)" in messages
+    assert "Band 2/3 (p1b1): 1 items" in messages
+    assert "Band 3/3 (p1b2): 0 items" in messages
     assert len(summaries) == 1
     assert summaries[0].cached_bands == 1
     assert summaries[0].resumed_failed_bands == 1

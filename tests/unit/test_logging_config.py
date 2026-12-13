@@ -29,7 +29,8 @@ def test_setup_logging_writes_context_to_stream_and_file(tmp_path: Path) -> None
 
     stream_text = stream.getvalue()
     file_text = log_file.read_text(encoding="utf-8")
-    assert "[savegnago-physical run=#42] tests.logging | Band 1/4 done" in stream_text
+    assert "[savegnago-physical run=#42] Band 1/4 done" in stream_text
+    assert "tests.logging |" not in stream_text
     assert "[savegnago-physical run=#42] tests.logging | Band 1/4 done" in file_text
 
 
