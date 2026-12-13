@@ -563,6 +563,34 @@ def _append_reason(reasons: list[str], reason: str) -> None:
         reasons.append(reason)
 
 
+_GENERIC_BRAND_KEYS = frozenset({"in-natura", "sem-marca", "diversos", "variados"})
+
+
+def _ensure_brand_in_name(name: str, brand: str | None) -> str:
+    """Append `brand` to `name` when a single concrete brand is missing from it."""
+    clean_name = name.strip()
+    if not brand:
+        return clean_name
+    clean_brand = brand.strip()
+    lower_brand = clean_brand.lower()
+    if (
+        not clean_brand
+        or "/" in clean_brand
+        or " ou " in lower_brand
+        or " or " in lower_brand
+    ):
+        return clean_name
+    brand_key = _normalize_key_part(clean_brand)
+    if not brand_key or brand_key in _GENERIC_BRAND_KEYS:
+        return clean_name
+    name_key = _normalize_key_part(clean_name)
+    brand_tokens = [token for token in brand_key.split("-") if token]
+    name_tokens = set(name_key.split("-"))
+    if brand_tokens and all(token in name_tokens for token in brand_tokens):
+        return clean_name
+    return f"{clean_name} {clean_brand}"
+
+
 def _normalize_store_list(values: Sequence[str]) -> list[str]:
     """Normalize 2-digit store codes (e.g. '6' -> '06')."""
     normalized: list[str] = []
@@ -618,7 +646,8 @@ def merge_band_extractions(
             if store_code not in campaign_only_stores:
                 campaign_only_stores.append(store_code)
         for item in extraction.items:
-            norm_name = _normalize_key_part(item.name)
+            canonical_name = _ensure_brand_in_name(item.name, item.brand)
+            norm_name = _normalize_key_part(canonical_name)
             norm_unit = _normalize_key_part(item.unit or "un") or "un"
             reg_price = _round_price(item.regular_price)
             club_price = _round_price(item.club_price)
@@ -654,7 +683,11 @@ def merge_band_extractions(
                     _append_reason(reasons, "unrecognized store in only_stores")
 
             normalized_item = item.model_copy(
-                update={"only_stores": only_stores, "exclude_stores": exclude_stores}
+                update={
+                    "name": canonical_name,
+                    "only_stores": only_stores,
+                    "exclude_stores": exclude_stores,
+                }
             )
 
             product_key = (norm_name, norm_unit)

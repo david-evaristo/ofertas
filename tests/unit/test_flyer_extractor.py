@@ -488,3 +488,52 @@ async def test_extract_flyer_bands_logs_cache_and_band_counters(
     assert summaries[0].cached_bands == 1
     assert summaries[0].resumed_failed_bands == 1
     assert summaries[0].llm_calls == 2
+
+
+def test_merge_band_extractions_keeps_brand_in_name_and_deduplicates() -> None:
+    """Overlapping bands with/without brand in title should merge keeping the brand."""
+    merged = merge_band_extractions(
+        [
+            (
+                _band(1, 0),
+                FlyerBandExtraction(
+                    items=[
+                        FlyerItemExtraction(
+                            name="Semolina Pasta",
+                            brand="Basilar",
+                            unit="400g",
+                            regular_price=2.95,
+                            confidence=0.95,
+                        ),
+                        FlyerItemExtraction(
+                            name="Chicken Fillet",
+                            brand="BrandA or BrandB",
+                            unit="kg",
+                            regular_price=19.90,
+                        ),
+                    ]
+                ),
+            ),
+            (
+                _band(1, 1),
+                FlyerBandExtraction(
+                    items=[
+                        FlyerItemExtraction(
+                            name="Semolina Pasta Basilar",
+                            brand="Basilar",
+                            unit="400g",
+                            regular_price=2.95,
+                            confidence=1.0,
+                        )
+                    ]
+                ),
+            ),
+        ]
+    )
+
+    assert len(merged) == 2
+    pasta = next(m for m in merged if m.item.brand == "Basilar")
+    assert pasta.item.name == "Semolina Pasta Basilar"
+    assert pasta.item.confidence == 1.0
+    chicken = next(m for m in merged if m.item.brand == "BrandA or BrandB")
+    assert chicken.item.name == "Chicken Fillet"
