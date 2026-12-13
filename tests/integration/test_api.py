@@ -4,8 +4,11 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
+from app.api.main import create_app
+from app.config import get_settings
 from app.domain.schemas import OfferIn
 from app.persistence.database import get_connection
 from app.persistence.repositories import (
@@ -512,3 +515,27 @@ def test_compare_products_supports_match_levels_price_mode_and_unit_price(
     )
     assert regular_resp.status_code == 200
     assert regular_resp.json()["total"] == 0
+
+
+def test_media_static_files_serves_extracted_png(
+    db_path: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """GET /media/<slug>/<file>.png should serve extracted flyer PNGs."""
+    media_dir = tmp_path / "media"
+    target = media_dir / "savegnago" / "sample.png"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(b"\x89PNG\r\n\x1a\nfake")
+
+    monkeypatch.setenv("FLYER_MEDIA_DIR", str(media_dir))
+    get_settings.cache_clear()
+    try:
+        app = create_app(db_path)
+        with TestClient(app) as local_client:
+            resp = local_client.get("/media/savegnago/sample.png")
+            assert resp.status_code == 200
+            assert resp.headers["content-type"].startswith("image/png")
+            assert resp.content.startswith(b"\x89PNG")
+    finally:
+        get_settings.cache_clear()

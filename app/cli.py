@@ -27,6 +27,7 @@ from app.services.catalog_migration import (
 from app.services.catalog_stats import catalog_counts
 from app.services.enrichment import enrich_active_products
 from app.services.ingestion import run_collection
+from app.services.pdf_image_backfill import backfill_pdf_images
 from app.services.savegnago_catalog_sync import sync_savegnago_catalog
 from app.services.standardization import standardize_active_products
 
@@ -303,6 +304,32 @@ def _sync_catalog(args: argparse.Namespace, settings: Settings) -> int:
     return 0
 
 
+def _backfill_pdf_images(args: argparse.Namespace, settings: Settings) -> int:
+    """Extract embedded PDF product images as fallback for products missing `image_url`."""
+    db_path = settings.database_path
+    if not db_path.exists():
+        print(f"Database not initialized: {db_path}. Run `init-db` first.")
+        return 1
+
+    with get_connection(db_path) as conn:
+        init_db(conn)
+        report = backfill_pdf_images(
+            conn,
+            settings,
+            supermarkets=getattr(args, "supermarket", None),
+            dry_run=bool(getattr(args, "dry_run", False)),
+        )
+
+    mode = "DRY RUN" if report.dry_run else "PERSISTED"
+    print(
+        f"PDF image backfill [{mode}]: checked={report.products_checked}, "
+        f"pdfs={report.pdfs_opened}, extracted={report.images_extracted}, "
+        f"updated={report.products_updated}, no_match={report.skipped_no_match}, "
+        f"no_pdf={report.skipped_no_pdf}"
+    )
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build the command-line parser with every supported command."""
     parser = argparse.ArgumentParser(
@@ -438,6 +465,23 @@ def build_parser() -> argparse.ArgumentParser:
         help="Match against sitemaps without fetching PDPs or writing to the database.",
     )
     sync_catalog_parser.set_defaults(handler=_sync_catalog)
+
+    pdf_img_parser = subparsers.add_parser(
+        "backfill-pdf-images",
+        help="Extract embedded PDF product images as fallback for missing image_url.",
+    )
+    pdf_img_parser.add_argument(
+        "--supermarket",
+        action="append",
+        default=None,
+        help="Restrict backfill to specific supermarket slug(s).",
+    )
+    pdf_img_parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Preview matches without writing PNGs or updating the database.",
+    )
+    pdf_img_parser.set_defaults(handler=_backfill_pdf_images)
 
     return parser
 

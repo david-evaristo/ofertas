@@ -23,6 +23,7 @@ from app.processing.catalog_enrichment import (
 )
 from app.processing.measures import BaseUnit, extract_measure, normalize_measure_pair
 from app.processing.normalizer import _normalize_key_part, normalize_ean
+from app.services.pdf_image_backfill import backfill_pdf_images
 from app.services.savegnago_catalog_sync import sync_savegnago_catalog
 
 logger = logging.getLogger(__name__)
@@ -474,6 +475,15 @@ def enrich_active_products(
         on_progress,
     )
     if not targets:
+        pdf_report = backfill_pdf_images(
+            conn,
+            cfg,
+            supermarkets=supermarkets,
+            dry_run=dry_run,
+            on_progress=on_progress,
+            should_stop=should_stop,
+        )
+        report.images_added += pdf_report.products_updated
         return report
 
     # Stage 1: local catalog + catalog_reference cross-supermarket lookup
@@ -660,6 +670,17 @@ def enrich_active_products(
                 f"total_eans_off={report.eans_added_remote})",
                 on_progress,
             )
+
+    if should_stop is None or not should_stop():
+        pdf_report = backfill_pdf_images(
+            conn,
+            cfg,
+            supermarkets=supermarkets,
+            dry_run=dry_run,
+            on_progress=on_progress,
+            should_stop=should_stop,
+        )
+        report.images_added += pdf_report.products_updated
 
     _emit_progress(
         f"Enrichment finished in {monotonic() - started:.2f}s: "
