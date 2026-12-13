@@ -701,6 +701,16 @@ def merge_band_extractions(
     return merged
 
 
+def _format_valid_value(value: object) -> str | None:
+    """Convert date/datetime/string validity values into an ISO string or None."""
+    if value is None:
+        return None
+    isoformat = getattr(value, "isoformat", None)
+    if callable(isoformat):
+        return str(isoformat())
+    return str(value)
+
+
 def build_campaign_summary(
     *,
     campaign_key: str,
@@ -724,12 +734,12 @@ def build_campaign_summary(
                 if reason:
                     reason_counts[reason] += 1
 
-    valid_from = next((o.valid_from for o in offers if o.valid_from), None)
-    valid_until = next((o.valid_until for o in offers if o.valid_until), None)
+    valid_from = _format_valid_value(next((o.valid_from for o in offers if o.valid_from), None))
+    valid_until = _format_valid_value(next((o.valid_until for o in offers if o.valid_until), None))
     if valid_from is None and merged_items:
-        valid_from = merged_items[0].pdf_valid_from
+        valid_from = _format_valid_value(merged_items[0].pdf_valid_from)
     if valid_until is None and merged_items:
-        valid_until = merged_items[0].pdf_valid_until
+        valid_until = _format_valid_value(merged_items[0].pdf_valid_until)
 
     skipped_store_scope = 0 if skipped_online_only else max(0, len(merged_items) - len(offers))
     needs_review_count = sum(1 for offer in offers if offer.needs_review)
