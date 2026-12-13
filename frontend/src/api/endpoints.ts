@@ -70,6 +70,9 @@ export function fetchProductComparisons(
       category: params.category,
       supermarket: params.supermarket,
       min_supermarkets: params.min_supermarkets,
+      match_level: params.match_level,
+      price_mode: params.price_mode,
+      channel: params.channel,
       sort: params.sort,
       limit: params.limit,
       offset: params.offset,
@@ -101,6 +104,9 @@ export function fetchCategories(
     only_comparable?: boolean;
     supermarket?: string[];
     min_supermarkets?: number;
+    match_level?: ComparisonQueryParams["match_level"];
+    price_mode?: ComparisonQueryParams["price_mode"];
+    channel?: ComparisonQueryParams["channel"];
   },
   signal?: AbortSignal,
 ): Promise<PaginatedResponse<CategoryWithCountOut>> {

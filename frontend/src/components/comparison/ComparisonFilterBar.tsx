@@ -1,6 +1,9 @@
 import type {
   CategoryWithCountOut,
   ComparisonSort,
+  MatchLevelFilter,
+  OfferChannel,
+  PriceMode,
   SupermarketOut,
 } from "../../api/types";
 import type {
@@ -31,6 +34,23 @@ const SORT_OPTIONS: Array<{ value: ComparisonSort; label: string }> = [
 const MIN_SUPERMARKETS_OPTIONS = [
   { value: "2", label: "2 ou mais" },
   { value: "3", label: "3 ou mais" },
+];
+
+const PRICE_MODE_OPTIONS: Array<{ value: PriceMode; label: string }> = [
+  { value: "best", label: "Com clube (menor preço)" },
+  { value: "regular", label: "Sem clube (preço normal)" },
+];
+
+const MATCH_LEVEL_OPTIONS: Array<{ value: MatchLevelFilter; label: string }> = [
+  { value: "all", label: "Todos os tipos" },
+  { value: "exact", label: "Produto exato" },
+  { value: "same_brand", label: "Mesma marca (por kg/L)" },
+  { value: "equivalent", label: "Equivalentes (outras marcas)" },
+];
+
+const CHANNEL_OPTIONS: Array<{ value: OfferChannel; label: string }> = [
+  { value: "physical", label: "Loja física (encartes)" },
+  { value: "online", label: "Loja online" },
 ];
 
 /**
@@ -92,6 +112,38 @@ export function ComparisonFilterBar({
           />
 
           <div className="hidden space-y-4 lg:block">
+            <SelectField
+              label="Modo de preço"
+              value={filters.priceMode}
+              options={PRICE_MODE_OPTIONS}
+              onChange={(event) =>
+                onFilterChange({ priceMode: event.target.value as PriceMode })
+              }
+            />
+
+            <SelectField
+              label="Tipo de comparação"
+              value={filters.matchLevel}
+              options={MATCH_LEVEL_OPTIONS}
+              onChange={(event) =>
+                onFilterChange({
+                  matchLevel: event.target.value as MatchLevelFilter,
+                })
+              }
+            />
+
+            <SelectField
+              label="Canal"
+              value={filters.channel}
+              placeholderOption="Todos os canais"
+              options={CHANNEL_OPTIONS}
+              onChange={(event) =>
+                onFilterChange({
+                  channel: event.target.value as OfferChannel | "",
+                })
+              }
+            />
+
             <SelectField
               label="Categoria"
               value={filters.category}
@@ -190,6 +242,28 @@ export function ComparisonFilterBar({
                   </button>
                 );
               })}
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <SelectField
+                label="Modo de preço"
+                value={filters.priceMode}
+                options={PRICE_MODE_OPTIONS}
+                onChange={(event) =>
+                  onFilterChange({ priceMode: event.target.value as PriceMode })
+                }
+              />
+
+              <SelectField
+                label="Tipo"
+                value={filters.matchLevel}
+                options={MATCH_LEVEL_OPTIONS}
+                onChange={(event) =>
+                  onFilterChange({
+                    matchLevel: event.target.value as MatchLevelFilter,
+                  })
+                }
+              />
             </div>
 
             <div className="grid grid-cols-2 gap-3">
