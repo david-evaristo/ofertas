@@ -101,7 +101,7 @@ def _collect(
                 "ean_added": telemetry.enriched_ean,
                 "image_url_added": telemetry.enriched_image_url,
             }
-        print(json.dumps(payload))
+        print(json.dumps(payload, default=str))
     else:
         print(
             f"Collected {report.items_found} offers from {report.supermarket_slug}: "

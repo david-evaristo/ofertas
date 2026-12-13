@@ -102,3 +102,76 @@ def test_cli_collect_json_writes_log_file_and_enriched_summary(
     log_text = log_files[0].read_text(encoding="utf-8")
     assert "[savegnago-physical]" in log_text
     assert "Collection command finished for savegnago" in log_text
+
+
+def test_build_campaign_summary_serializes_datetime_validity(
+    tmp_path: Path,
+    monkeypatch: MonkeyPatch,
+    capsys: CaptureFixture[str],
+) -> None:
+    """Ensure datetime `valid_from`/`valid_until` values serialize cleanly to JSON."""
+    from datetime import UTC, datetime
+
+    from app.domain.schemas import RawOffer
+    from app.processing.flyer_extractor import BandExtractionSummary, build_campaign_summary
+
+    summary = build_campaign_summary(
+        campaign_key="weekly-dt",
+        title="Weekly Deals",
+        pdf_sha256="abcdef12",
+        pdf_size_bytes=1024,
+        pdf_cached=True,
+        page_count=1,
+        band_summary=BandExtractionSummary(
+            total_bands=2,
+            cached_bands=2,
+            pending_bands=0,
+            resumed_failed_bands=0,
+            llm_calls=0,
+            failed_bands=0,
+            raw_items_extracted=1,
+            elapsed_seconds=0.1,
+        ),
+        merged_items=[],
+        offers=[
+            RawOffer(
+                supermarket_slug="supertonin",
+                name="Cafe 500g",
+                raw_current_price="12.90",
+                source_url="https://example.com/flyer.pdf",
+                valid_from=datetime(2026, 12, 10, 0, 0, tzinfo=UTC),
+                valid_until=datetime(2026, 12, 15, 23, 59, tzinfo=UTC),
+            )
+        ],
+        elapsed_seconds=0.2,
+    )
+    assert summary.valid_from == "2026-12-10T00:00:00+00:00"
+    assert summary.valid_until == "2026-12-15T23:59:00+00:00"
+
+    settings = Settings(
+        database_path=tmp_path / "offers.db",
+        log_dir=tmp_path / "logs",
+        log_to_file=False,
+    )
+    report = IngestionReport(
+        supermarket_slug="supertonin",
+        store_region_key=None,
+        run_id=8,
+        status="success",
+        items_found=1,
+        items_new=0,
+        items_updated=1,
+        items_deactivated=0,
+        parse_errors=0,
+        telemetry=CollectionTelemetry(campaigns=[summary]),
+    )
+
+    async def _fake_run(conn, slug, *, settings):
+        return report
+
+    monkeypatch.setattr(cli, "get_settings", lambda: settings)
+    monkeypatch.setattr(cli, "run_collection", _fake_run)
+
+    assert cli.main(["collect", "supertonin-physical", "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out.strip())
+    assert payload["campaigns"][0]["valid_until"] == "2026-12-15T23:59:00+00:00"
