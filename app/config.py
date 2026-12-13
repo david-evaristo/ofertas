@@ -47,8 +47,10 @@ class Settings(BaseSettings):
     savegnago_sitemap_cache_path: Path = Path("data/cache/savegnago_sitemap.json")
     savegnago_sitemap_ttl_hours: int = Field(default=168, ge=1)
     savegnago_pdp_max_fetches: int = Field(default=100, ge=1, le=1000)
-    savegnago_pdp_min_delay_seconds: float = Field(default=1.5, ge=0.0)
-    savegnago_pdp_max_delay_seconds: float = Field(default=3.0, ge=0.0)
+    savegnago_pdp_batch_size: int = Field(default=10, ge=1, le=50)
+    savegnago_pdp_max_concurrency: int = Field(default=5, ge=1, le=20)
+    savegnago_pdp_min_delay_seconds: float = Field(default=0.3, ge=0.0)
+    savegnago_pdp_max_delay_seconds: float = Field(default=0.8, ge=0.0)
 
     jauserve_base_url: str = "https://www.jauserve.com.br"
     jauserve_store_postcodes: str = "13560-190,13560-462"
