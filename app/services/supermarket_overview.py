@@ -119,9 +119,14 @@ def _overview_for_slug(conn: sqlite3.Connection, slug: str) -> SupermarketOvervi
     )
 
 
+def primary_supermarket_slugs() -> list[str]:
+    """Return registered collector slugs excluding auxiliary `-physical` collectors."""
+    return [slug for slug in registered_slugs() if not slug.endswith("-physical")]
+
+
 def list_overviews(conn: sqlite3.Connection) -> list[SupermarketOverview]:
-    """Return one overview per registered collector, in alphabetical order."""
-    return [_overview_for_slug(conn, slug) for slug in registered_slugs()]
+    """Return one overview per primary supermarket collector, in alphabetical order."""
+    return [_overview_for_slug(conn, slug) for slug in primary_supermarket_slugs()]
 
 
 def _global_last_run(conn: sqlite3.Connection) -> ScrapeRunRecord | None:

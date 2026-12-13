@@ -167,7 +167,6 @@ async def test_lists_every_supermarket_plus_all(
         assert _option_ids(app) == [
             ALL_SLUG,
             "jauserve",
-            "jauserve-physical",
             "savegnago",
             "supertonin",
         ]
@@ -245,9 +244,9 @@ async def test_collect_all_runs_every_slug_in_order(
         await pilot.pause()
 
         await pilot.press("a")
-        await _settle(pilot, lambda: not app._collecting and len(runner.calls) == 4)
+        await _settle(pilot, lambda: not app._collecting and len(runner.calls) == 3)
 
-        assert runner.calls == ["jauserve", "jauserve-physical", "savegnago", "supertonin"]
+        assert runner.calls == ["jauserve", "savegnago", "supertonin"]
 
 
 async def test_clicking_an_option_does_not_collect(
@@ -264,7 +263,7 @@ async def test_clicking_an_option_does_not_collect(
         await pilot.click(menu, offset=(5, 2))
         await pilot.pause()
 
-        assert app._current_id() == "jauserve-physical"
+        assert app._current_id() == "savegnago"
         assert runner.calls == []
 
 
@@ -316,7 +315,7 @@ async def test_button_collects_the_highlighted_supermarket(
         await pilot.click("#collect")
         await _settle(pilot, lambda: not app._collecting and bool(runner.calls))
 
-        assert runner.calls == ["jauserve-physical"]
+        assert runner.calls == ["savegnago"]
 
 
 async def test_cancel_button_stops_the_running_collection(
