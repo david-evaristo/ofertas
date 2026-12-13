@@ -359,6 +359,7 @@ async def sync_savegnago_catalog(
         headers={"User-Agent": settings.scraper_user_agent},
         timeout=httpx.Timeout(settings.scraper_timeout_ms / 1000.0),
         follow_redirects=True,
+        transport=httpx.AsyncHTTPTransport(local_address="0.0.0.0"),
     )
     try:
         policy = await _fetch_robots_policy(
