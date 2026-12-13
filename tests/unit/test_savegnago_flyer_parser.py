@@ -5,9 +5,7 @@ from decimal import Decimal
 from pathlib import Path
 
 from app.collectors.savegnago.flyer_parser import (
-    CatalogMetadata,
     SavegnagoFlyerListingItem,
-    enrich_offers_from_catalog,
     extract_dates_from_pdf_text,
     filter_enabled_campaigns,
     merged_items_to_raw_offers,
@@ -16,6 +14,10 @@ from app.collectors.savegnago.flyer_parser import (
     resolve_sao_carlos_stores,
 )
 from app.domain.schemas import FlyerBandExtraction, FlyerItemExtraction, RawOffer
+from app.processing.catalog_enrichment import (
+    CatalogMetadata,
+    enrich_offers_from_online_catalog,
+)
 from app.processing.flyer_extractor import merge_band_extractions
 from app.processing.normalizer import make_dedup_key
 from app.processing.pdf_slicer import PdfBand
@@ -273,7 +275,7 @@ def test_enrich_offers_from_catalog_exact_canonical_and_ambiguous() -> None:
         ),
     ]
 
-    enriched = enrich_offers_from_catalog(offers, catalog)
+    enriched = enrich_offers_from_online_catalog(offers, catalog)
     assert len(enriched) == 3
 
     assert enriched[0].ean == "7891000100103"

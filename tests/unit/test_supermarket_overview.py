@@ -232,7 +232,23 @@ def test_overview_counts_enrichment_and_catalog_reference(conn: sqlite3.Connecti
 
     overview = next(item for item in list_overviews(conn) if item.slug == "savegnago")
     assert overview.active_products == 2
+    assert overview.active_ean_eligible == 2
     assert overview.active_with_ean == 1
     assert overview.active_with_image == 1
     assert overview.active_standardized == 1
     assert overview.catalog_reference_count == 1
+
+    # Add an unbranded kg item -> active_products increases, active_ean_eligible does not
+    conn.execute(
+        """
+        INSERT INTO products (supermarket_id, name, brand, unit, category_id, dedup_key)
+        VALUES (?, 'Banana Prata', NULL, 'kg', 1, 'banana-kg')
+        """,
+        (sm_id,),
+    )
+    p3 = int(conn.execute("SELECT last_insert_rowid()").fetchone()[0])
+    _insert_offer(conn, p3, content_hash="h3")
+    conn.commit()
+    updated = next(item for item in list_overviews(conn) if item.slug == "savegnago")
+    assert updated.active_products == 3
+    assert updated.active_ean_eligible == 2

@@ -5,7 +5,7 @@ import logging
 import re
 import sqlite3
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal
 from time import monotonic
 from typing import Literal, Protocol
@@ -18,11 +18,13 @@ from app.processing.catalog_enrichment import (
     _extract_measure,
     _significant_tokens,
     build_catalog_index,
+    is_multi_variant_offer,
     load_online_catalog_metadata,
     resolve_catalog_match,
 )
 from app.processing.measures import BaseUnit, extract_measure, normalize_measure_pair
 from app.processing.normalizer import _normalize_key_part, normalize_ean
+from app.processing.savegnago_sitemap import PdpMetadata, validate_pdp_against_product
 from app.services.pdf_image_backfill import backfill_pdf_images
 from app.services.savegnago_catalog_sync import sync_savegnago_catalog
 
@@ -74,6 +76,30 @@ class EnrichmentReport:
     not_found: int = 0
     ambiguous: int = 0
     skipped_no_brand: int = 0
+    dry_run: bool = False
+
+
+@dataclass(frozen=True)
+class RevalidationFinding:
+    """One active matched product flagged for enrichment cleanup."""
+
+    product_id: int
+    supermarket_slug: str
+    product_name: str
+    reference_name: str | None
+    ean: str
+    reason: str
+    clear_image: bool
+
+
+@dataclass
+class RevalidationReport:
+    """Operational summary returned by `revalidate_enriched_products`."""
+
+    products_checked: int = 0
+    products_rejected: int = 0
+    images_cleared: int = 0
+    findings: list[RevalidationFinding] = field(default_factory=list)
     dry_run: bool = False
 
 
@@ -690,4 +716,177 @@ def enrich_active_products(
         f"skipped_no_brand={report.skipped_no_brand}",
         on_progress,
     )
+    return report
+
+
+def revalidate_enriched_products(
+    conn: sqlite3.Connection,
+    *,
+    supermarkets: Sequence[str] | None = None,
+    dry_run: bool = False,
+) -> RevalidationReport:
+    """Audit active `matched` products and reset invalid EAN assignments."""
+    clean_slugs = [slug.strip() for slug in (supermarkets or ()) if slug and slug.strip()]
+    slug_filter = ""
+    params: list[object] = []
+    if clean_slugs:
+        placeholders = ", ".join("?" for _ in clean_slugs)
+        slug_filter = f"AND s.slug IN ({placeholders})"
+        params.extend(clean_slugs)
+
+    rows = conn.execute(
+        f"""
+        SELECT
+            p.id,
+            s.slug AS supermarket_slug,
+            p.name,
+            p.brand,
+            p.unit,
+            p.base_unit,
+            p.base_quantity,
+            p.ean,
+            p.image_url
+        FROM products p
+        JOIN supermarkets s ON s.id = p.supermarket_id
+        WHERE p.enrichment_status = 'matched'
+          AND p.ean IS NOT NULL
+          {slug_filter}
+          AND EXISTS (
+              SELECT 1 FROM offers o WHERE o.product_id = p.id AND o.is_active = 1
+          )
+        ORDER BY p.id ASC
+        """,
+        params,
+    ).fetchall()
+
+    report = RevalidationReport(products_checked=len(rows), dry_run=dry_run)
+    for row in rows:
+        product_id = int(row["id"])
+        supermarket_slug = str(row["supermarket_slug"])
+        product_name = str(row["name"])
+        product_brand = row["brand"]
+        product_unit = str(row["unit"])
+        product_base_unit = row["base_unit"]
+        product_base_qty = (
+            None if row["base_quantity"] is None else Decimal(str(row["base_quantity"]))
+        )
+        ean = str(row["ean"])
+        image_url: str | None = row["image_url"]
+
+        ref_rows = conn.execute(
+            """
+            SELECT external_id, ean, name, brand, unit, image_url, product_url, category_path
+            FROM catalog_reference
+            WHERE supermarket_slug = ? AND ean = ?
+            ORDER BY id ASC
+            """,
+            (supermarket_slug, ean),
+        ).fetchall()
+
+        rejection_reason: str | None = None
+        rejected_ref_name: str | None = None
+        rejected_ref_images: set[str] = set()
+
+        if is_multi_variant_offer(product_name, product_unit, product_brand):
+            rejection_reason = "multi_variant_offer"
+            if ref_rows:
+                rejected_ref_name = str(ref_rows[0]["name"])
+                rejected_ref_images = {
+                    str(r["image_url"]) for r in ref_rows if r["image_url"]
+                }
+        elif normalize_ean(ean) is None:
+            rejection_reason = "invalid_ean"
+            if ref_rows:
+                rejected_ref_name = str(ref_rows[0]["name"])
+                rejected_ref_images = {
+                    str(r["image_url"]) for r in ref_rows if r["image_url"]
+                }
+        elif ref_rows:
+            validations = [
+                (
+                    r,
+                    validate_pdp_against_product(
+                        product_name=product_name,
+                        product_brand=product_brand,
+                        product_unit=product_unit,
+                        product_base_unit=product_base_unit,
+                        product_base_quantity=product_base_qty,
+                        pdp=PdpMetadata(
+                            product_url=str(r["product_url"] or ""),
+                            external_id=r["external_id"],
+                            sku_id=None,
+                            ean=r["ean"],
+                            name=str(r["name"]),
+                            brand=r["brand"],
+                            unit=str(r["unit"] or "un"),
+                            image_url=r["image_url"],
+                            category_path=r["category_path"],
+                        ),
+                    ),
+                )
+                for r in ref_rows
+            ]
+            if not any(res.is_valid for _, res in validations):
+                first_ref, first_res = validations[0]
+                rejection_reason = first_res.reason or "pdp_validation_failed"
+                rejected_ref_name = str(first_ref["name"])
+                rejected_ref_images = {
+                    str(r["image_url"]) for r in ref_rows if r["image_url"]
+                }
+
+        if rejection_reason is None:
+            continue
+
+        clear_image = bool(
+            image_url
+            and not image_url.startswith("/api/media/")
+            and image_url in rejected_ref_images
+        )
+        finding = RevalidationFinding(
+            product_id=product_id,
+            supermarket_slug=supermarket_slug,
+            product_name=product_name,
+            reference_name=rejected_ref_name,
+            ean=ean,
+            reason=rejection_reason,
+            clear_image=clear_image,
+        )
+        report.findings.append(finding)
+        report.products_rejected += 1
+        if clear_image:
+            report.images_cleared += 1
+
+        if not dry_run:
+            if clear_image:
+                conn.execute(
+                    """
+                    UPDATE products
+                    SET ean = NULL,
+                        external_id = NULL,
+                        sku_id = NULL,
+                        image_url = NULL,
+                        enrichment_status = 'pending',
+                        enriched_at = NULL,
+                        updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+                    WHERE id = ?
+                    """,
+                    (product_id,),
+                )
+            else:
+                conn.execute(
+                    """
+                    UPDATE products
+                    SET ean = NULL,
+                        external_id = NULL,
+                        sku_id = NULL,
+                        enrichment_status = 'pending',
+                        enriched_at = NULL,
+                        updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+                    WHERE id = ?
+                    """,
+                    (product_id,),
+                )
+
+    if not dry_run:
+        conn.commit()
     return report

@@ -16,8 +16,10 @@ from app.processing.catalog_enrichment import (
     _clean_match_tokens,
     _measures_compatible,
     _resolve_normalized_measure,
+    extract_brand_tokens,
+    is_multi_variant_offer,
 )
-from app.processing.measures import BaseUnit
+from app.processing.measures import BaseUnit, extract_linear_dimensions_cm
 from app.processing.normalizer import normalize_ean
 
 _LD_JSON_RE = re.compile(
@@ -40,6 +42,7 @@ class SitemapEntry:
     guard_tokens: frozenset[str]
     numbers: frozenset[str]
     measure: tuple[BaseUnit, Decimal] | None
+    linear_dims: tuple[Decimal, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -50,6 +53,14 @@ class SitemapMatchResult:
     entry: SitemapEntry | None = None
     score: float = 0.0
 
+
+@dataclass(frozen=True)
+class PdpValidationResult:
+    """Outcome of validating fetched PDP metadata against a local product row."""
+
+    is_valid: bool
+    reason: str | None = None
+    """Structured product metadata extracted from a Savegnago `/p` HTML page."""
 
 @dataclass(frozen=True)
 class PdpMetadata:
@@ -153,6 +164,7 @@ def build_sitemap_index(urls: Sequence[str]) -> list[SitemapEntry]:
         guard_tokens = frozenset(tokens & _VARIANT_GUARD_TOKENS)
         numbers = frozenset(_NUMBER_TOKEN_RE.findall(slug_text))
         measure = _resolve_normalized_measure(slug_text, None)
+        linear_dims = extract_linear_dimensions_cm(slug_text)
         entries.append(
             SitemapEntry(
                 url=url,
@@ -161,6 +173,7 @@ def build_sitemap_index(urls: Sequence[str]) -> list[SitemapEntry]:
                 guard_tokens=guard_tokens,
                 numbers=numbers,
                 measure=measure,
+                linear_dims=linear_dims,
             )
         )
     return entries
@@ -176,14 +189,19 @@ def match_product_to_sitemap(
     entries: Sequence[SitemapEntry],
 ) -> SitemapMatchResult:
     """Conservatively match one active product against pre-indexed sitemap slugs."""
-    target_tokens = _clean_match_tokens(name, brand)
-    if len(target_tokens) < 2:
+    if is_multi_variant_offer(name, unit, brand):
         return SitemapMatchResult(status="not_found")
 
-    brand_tokens = _clean_match_tokens(brand) if brand else set()
+    target_tokens = _clean_match_tokens(name, brand)
+    brand_tokens = extract_brand_tokens(brand, supermarket_slug="savegnago")
+    target_measure = _resolve_normalized_measure(name, unit, base_unit, base_quantity)
+    min_tokens = 1 if (target_measure is not None and brand_tokens) else 2
+    if len(target_tokens) < min_tokens:
+        return SitemapMatchResult(status="not_found")
+
     target_guards = target_tokens & _VARIANT_GUARD_TOKENS
     target_numbers = set(_NUMBER_TOKEN_RE.findall(f"{name} {unit}"))
-    target_measure = _resolve_normalized_measure(name, unit, base_unit, base_quantity)
+    target_linear_dims = extract_linear_dimensions_cm(f"{name} {unit}")
 
     scored: list[tuple[float, SitemapEntry]] = []
     for entry in entries:
@@ -199,9 +217,12 @@ def match_product_to_sitemap(
             and not _measures_compatible(target_measure, entry.measure)
         ):
             continue
+        if target_linear_dims and entry.linear_dims and target_linear_dims != entry.linear_dims:
+            continue
 
         overlap = len(target_tokens & entry.tokens)
-        if overlap < 2:
+        min_overlap = 1 if len(target_tokens) == 1 else 2
+        if overlap < min_overlap:
             continue
         coverage = overlap / len(target_tokens)
         if len(target_tokens) == 2 and overlap < 2:
@@ -233,6 +254,95 @@ def match_product_to_sitemap(
         return SitemapMatchResult(status="ambiguous", score=best_score)
 
     return SitemapMatchResult(status="matched", entry=best_entry, score=best_score)
+
+
+def validate_pdp_against_product(
+    *,
+    product_name: str,
+    product_brand: str | None,
+    product_unit: str,
+    product_base_unit: BaseUnit | None,
+    product_base_quantity: Decimal | None,
+    pdp: PdpMetadata,
+) -> PdpValidationResult:
+    """Validate fetched PDP metadata against a local product before applying it."""
+    if is_multi_variant_offer(product_name, product_unit, product_brand):
+        return PdpValidationResult(is_valid=False, reason="multi_variant_offer")
+
+    if pdp.ean is not None and normalize_ean(pdp.ean) is None:
+        return PdpValidationResult(is_valid=False, reason="invalid_ean")
+
+    target_brand_tokens = extract_brand_tokens(product_brand, supermarket_slug="savegnago")
+    pdp_tokens = _clean_match_tokens(pdp.name, pdp.brand)
+    if target_brand_tokens and not target_brand_tokens.issubset(pdp_tokens):
+        return PdpValidationResult(
+            is_valid=False,
+            reason=f"brand_mismatch:{sorted(target_brand_tokens)}",
+        )
+
+    target_tokens = _clean_match_tokens(product_name, product_brand)
+    target_guards = target_tokens & _VARIANT_GUARD_TOKENS
+    pdp_guards = pdp_tokens & _VARIANT_GUARD_TOKENS
+    if target_guards != pdp_guards:
+        return PdpValidationResult(
+            is_valid=False,
+            reason=f"variant_guard_mismatch:{sorted(target_guards)}!={sorted(pdp_guards)}",
+        )
+
+    target_measure = _resolve_normalized_measure(
+        product_name,
+        product_unit,
+        product_base_unit,
+        product_base_quantity,
+    )
+    pdp_measure = _resolve_normalized_measure(pdp.name, pdp.unit)
+    if (
+        target_measure is not None
+        and pdp_measure is not None
+        and not _measures_compatible(target_measure, pdp_measure)
+    ):
+        return PdpValidationResult(
+            is_valid=False,
+            reason=f"measure_mismatch:{target_measure}!={pdp_measure}",
+        )
+
+    target_dims = extract_linear_dimensions_cm(f"{product_name} {product_unit}")
+    pdp_dims = extract_linear_dimensions_cm(f"{pdp.name} {pdp.unit}")
+    if target_dims and pdp_dims and target_dims != pdp_dims:
+        return PdpValidationResult(
+            is_valid=False,
+            reason=f"linear_dimension_mismatch:{target_dims}!={pdp_dims}",
+        )
+
+    if not target_tokens or not pdp_tokens:
+        return PdpValidationResult(is_valid=False, reason="empty_tokens")
+
+    overlap = len(target_tokens & pdp_tokens)
+    coverage = overlap / len(target_tokens)
+    if coverage < 0.60:
+        return PdpValidationResult(
+            is_valid=False,
+            reason=f"low_token_coverage:{coverage:.2f}",
+        )
+
+    jaccard = overlap / len(target_tokens | pdp_tokens)
+    if jaccard < 0.45:
+        return PdpValidationResult(
+            is_valid=False,
+            reason=f"low_token_jaccard:{jaccard:.2f}",
+        )
+
+    if (
+        jaccard <= 0.50
+        and bool(target_tokens - pdp_tokens)
+        and len(pdp_tokens - target_tokens) >= 2
+    ):
+        return PdpValidationResult(
+            is_valid=False,
+            reason=f"divergent_model_tokens:{jaccard:.2f}",
+        )
+
+    return PdpValidationResult(is_valid=True)
 
 
 def _extract_state_json(html: str) -> dict[str, Any]:

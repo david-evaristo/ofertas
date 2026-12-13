@@ -12,6 +12,7 @@ from app.persistence.repositories import ScrapeRunRepository, StoreRepository, S
 from app.processing.product_normalizer import (
     NormalizedProductItem,
     ProductToNormalize,
+    _reconcile_item,
     normalize_product_deterministic,
 )
 from app.services.ingestion import ingest_raw_offers
@@ -125,3 +126,27 @@ def test_standardize_active_products_caches_and_filters_by_supermarket(
     assert second.cache_hits == 1
     assert second.llm_normalized == 1
     assert fake.calls == 2
+
+
+def test_reconcile_item_preserves_llm_measure_on_generic_un_fallback() -> None:
+    """Keep valid LLM measure when regex only falls back to generic `un=1`."""
+    product = ProductToNormalize(
+        product_id=1,
+        name="Queijo Mussarela Fatiado",
+        brand="Brand A",
+        unit="un",
+        category_name="Frios",
+    )
+    llm_item = NormalizedProductItem(
+        product_id=1,
+        canonical_item="queijo-mussarela-fatiado",
+        canonical_label="Queijo Mussarela Fatiado",
+        canonical_brand="Brand A",
+        canonical_category="Frios e Laticinios",
+        base_unit="kg",
+        base_quantity=0.2,
+        confidence=0.9,
+    )
+    reconciled = _reconcile_item(product, llm_item)
+    assert reconciled.base_unit == "kg"
+    assert reconciled.base_quantity == 0.2

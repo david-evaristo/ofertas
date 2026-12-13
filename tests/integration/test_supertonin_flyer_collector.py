@@ -193,8 +193,10 @@ async def test_supertonin_flyer_collection_caches_isolates_and_preserves_website
 ) -> None:
     """Run physical collection end-to-end, discard online-only flyers, and reuse cache."""
     settings = Settings(
+        _env_file=None,  # type: ignore[call-arg]
         flyer_storage_dir=tmp_path / "flyers",
         flyer_bands_per_page=2,
+        supertonin_flyers_enabled_campaigns="",
     )
 
     # Seed an existing online Super Tonin offer and supermarket website.
@@ -272,7 +274,7 @@ async def test_supertonin_flyer_collection_caches_isolates_and_preserves_website
     )
     assert len(physical_offers.items) == 2
     names = {item.product_name for item in physical_offers.items}
-    assert names == {"White Rice 5kg", "Mixed Drink 269ml"}
+    assert names == {"White Rice 5kg Brand A", "Mixed Drink 269ml Brand B"}
 
     # All physical offers are linked to `store-12` in `offer_stores`.
     store_rows = conn.execute(
@@ -293,7 +295,7 @@ async def test_supertonin_flyer_collection_caches_isolates_and_preserves_website
         SELECT o.current_price, o.club_price, o.club_type, o.requires_membership
         FROM offers o
         JOIN products p ON p.id = o.product_id
-        WHERE p.name = 'White Rice 5kg' AND o.channel = 'physical'
+        WHERE p.name = 'White Rice 5kg Brand A' AND o.channel = 'physical'
         """
     ).fetchone()
     assert Decimal(str(rice_row["current_price"])) == Decimal("24.99")
@@ -330,6 +332,7 @@ async def test_supertonin_flyer_resumes_after_partial_band_failure(
 ) -> None:
     """Persist successful bands immediately and resume only failed bands on retry."""
     settings = Settings(
+        _env_file=None,  # type: ignore[call-arg]
         flyer_storage_dir=tmp_path / "flyers",
         flyer_bands_per_page=2,
         supertonin_flyers_enabled_campaigns="weekly-flyer",
@@ -375,7 +378,10 @@ async def test_supertonin_flyer_respects_robots_txt_disallow(
     tmp_path: Path,
 ) -> None:
     """Abort before fetching `/escolhaloja/mapa/10/ofertas` when disallowed by robots.txt."""
-    settings = Settings(flyer_storage_dir=tmp_path / "flyers")
+    settings = Settings(
+        _env_file=None,  # type: ignore[call-arg]
+        flyer_storage_dir=tmp_path / "flyers",
+    )
     pdf_bytes = _make_pdf_bytes()
     extractor = CountingVisionExtractor()
 

@@ -8,12 +8,56 @@ from decimal import Decimal
 from typing import Literal
 
 from app.domain.schemas import RawOffer
-from app.processing.measures import BaseUnit, extract_measure, normalize_measure_pair
+from app.processing.measures import (
+    BaseUnit,
+    extract_linear_dimensions_cm,
+    extract_measure,
+    normalize_measure_pair,
+)
 from app.processing.normalizer import _normalize_key_part, make_dedup_key
 
 _MEASURE_RE = re.compile(
-    r"\b(\d+(?:[.,]\d+)?)\s*(kg|g|mg|ml|l|un|unid|rolos?)\b",
+    r"(?<![0-9.,])(\d+(?:[.,]\d+)?)\s*(kg|gg?|mg|ml|l|un|unid|rolos?)\b",
     re.IGNORECASE,
+)
+_COMBINED_MEASURE_TOKEN_RE = re.compile(
+    r"^\d+(?:[.,]\d+)?(?:kg|gg?|mg|ml|lt|l|litros?|un|unid|cm)$",
+    re.IGNORECASE,
+)
+_GLUED_MEASURE_SUFFIX_RE = re.compile(
+    r"^([a-z]{2,}?)(\d+(?:kg|gg?|mg|ml|lt|l|litros?|cm))$",
+    re.IGNORECASE,
+)
+_FPS_SPACING_RE = re.compile(r"\bfps\s+(\d+)\b", re.IGNORECASE)
+_MULTI_OU_RE = re.compile(r"\bou\b", re.IGNORECASE)
+_MULTI_SLASH_MEASURE_RE = re.compile(
+    r"\b\d+(?:[.,]\d+)?\s*(?:kg|g|mg|ml|lt|l|cm|un|unid|unidades?)\s*/\s*\d+",
+    re.IGNORECASE,
+)
+_MULTI_SLASH_WORD_RE = re.compile(
+    r"\b[A-Za-zÀ-ÿ]{2,}\s*/\s*[A-Za-zÀ-ÿ]{2,}\b",
+)
+_CANONICAL_TOKEN_MAP = {
+    "panettone": "panetone",
+    "aerosol": "aerossol",
+}
+_STORE_BRAND_TOKENS = frozenset({"savegnago"})
+_BULK_WEIGHT_RE = re.compile(
+    r"\b(?:kg|100\s*g|a\s+granel|granel)\b",
+    re.IGNORECASE,
+)
+_PERISHABLE_UNBRANDED_CATEGORIES = frozenset(
+    {
+        "acougue",
+        "aves-e-peixes",
+        "carnes",
+        "frutas",
+        "hortifruti",
+        "legumes",
+        "padaria",
+        "peixaria",
+        "verduras",
+    }
 )
 _STOP_TOKENS = frozenset(
     {"a", "com", "da", "das", "de", "do", "dos", "e", "em", "o", "para", "sem"}
@@ -49,7 +93,6 @@ _PACKAGING_NOISE_TOKENS = frozenset(
         "peca",
         "pet",
         "pote",
-        "refil",
         "sache",
         "squeeze",
         "tp",
@@ -77,10 +120,16 @@ _MULTI_FLAVOR_TOKENS = frozenset(
 )
 _VARIANT_GUARD_TOKENS = frozenset(
     {
+        "aerossol",
+        "alcool",
+        "aparelho",
         "bolinha",
         "branco",
         "brut",
+        "campo",
         "carioca",
+        "combo",
+        "creme",
         "defumada",
         "defumado",
         "descafeinado",
@@ -89,25 +138,33 @@ _VARIANT_GUARD_TOKENS = frozenset(
         "diurno",
         "extra",
         "forte",
+        "gel",
+        "gratis",
         "integral",
         "intenso",
+        "kit",
         "lactose",
         "light",
+        "locao",
         "moscatel",
         "noturno",
         "picante",
         "preto",
         "recheada",
         "recheado",
+        "refil",
         "rosa",
         "rose",
         "seco",
         "sem",
         "semidesnatado",
+        "spray",
         "suave",
         "tinto",
         "verde",
         "vermelho",
+        "voleibol",
+        "wok",
         "zero",
     }
 )
@@ -145,6 +202,7 @@ class _IndexedCatalogEntry:
     entry: CatalogMetadata
     norm_name: str
     measure: tuple[BaseUnit, Decimal] | None
+    linear_dims: tuple[Decimal, ...]
     tokens: set[str]
     guard_tokens: set[str]
 
@@ -175,26 +233,108 @@ def _extract_measure(text: str) -> str | None:
     return f"{amount}{unit}"
 
 
+def is_multi_variant_offer(
+    name: str,
+    unit: str | None = None,
+    brand: str | None = None,
+) -> bool:
+    """Return True when raw offer text represents multiple SKUs/flavors/alternatives."""
+    for field in (name, unit, brand):
+        if not field:
+            continue
+        if _MULTI_OU_RE.search(field):
+            return True
+        if _MULTI_SLASH_MEASURE_RE.search(field) or _MULTI_SLASH_WORD_RE.search(field):
+            return True
+        if _significant_tokens(field) & _MULTI_FLAVOR_TOKENS:
+            return True
+    return False
+
+
+def is_ean_expected(
+    name: str,
+    brand: str | None = None,
+    unit: str | None = None,
+    category_name: str | None = None,
+) -> bool:
+    """Return True when a product is expected to have a commercial GTIN/EAN barcode.
+
+    Branded items sold by weight (e.g. ``Peru temperado Seara kg``) remain
+    eligible. Unbranded bulk/perishable items and multi-variant offers return False.
+    """
+    if is_multi_variant_offer(name, unit, brand):
+        return False
+    if brand and brand.strip():
+        return True
+    combined = f"{name} {unit or ''}".strip()
+    if _BULK_WEIGHT_RE.search(combined):
+        return False
+    if category_name:
+        cat_slug = _normalize_key_part(category_name)
+        if cat_slug in _PERISHABLE_UNBRANDED_CATEGORIES:
+            return False
+    return True
+
+
+def _canonicalize_token(token: str) -> str:
+    """Apply lightweight canonical spelling normalization to a single token."""
+    return _CANONICAL_TOKEN_MAP.get(token, token)
+
+
 def _significant_tokens(text: str) -> set[str]:
     """Return normalized non-stopword tokens of length >= 2 for canonical matching."""
-    slug = _normalize_key_part(text)
-    return {
-        token
-        for token in slug.split("-")
-        if len(token) >= 2 and token not in _STOP_TOKENS
-    }
+    prepared = _FPS_SPACING_RE.sub(r"fps\1", text)
+    slug = _normalize_key_part(prepared)
+    result: set[str] = set()
+    for raw_token in slug.split("-"):
+        if not raw_token:
+            continue
+        glued = _GLUED_MEASURE_SUFFIX_RE.match(raw_token)
+        token = glued.group(1) if glued else raw_token
+        token = _canonicalize_token(token)
+        if len(token) >= 2 and token not in _STOP_TOKENS:
+            result.add(token)
+    return result
 
 
 def _clean_match_tokens(name: str, brand: str | None = None) -> set[str]:
-    """Return significant tokens excluding packaging noise and bare numbers."""
+    """Return significant tokens excluding packaging noise, measures, and bare numbers."""
     tokens = _significant_tokens(name)
     if brand:
         tokens = tokens | _significant_tokens(brand)
     return {
         token
         for token in tokens
-        if token not in _PACKAGING_NOISE_TOKENS and not token.isdigit()
+        if token not in _PACKAGING_NOISE_TOKENS
+        and not token.isdigit()
+        and not _COMBINED_MEASURE_TOKEN_RE.match(token)
     }
+
+
+def extract_brand_tokens(
+    brand: str | None,
+    *,
+    supermarket_slug: str | None = None,
+) -> set[str]:
+    """Return required brand tokens, dropping store name only when another brand is present."""
+    if not brand:
+        return set()
+    tokens = _clean_match_tokens(brand)
+    if not tokens:
+        return set()
+    store_tokens = set(_STORE_BRAND_TOKENS)
+    if supermarket_slug:
+        store_tokens.add(_normalize_key_part(supermarket_slug))
+    non_store = tokens - store_tokens
+    return non_store if non_store else tokens
+
+
+def linear_dimensions_compatible(
+    left: tuple[Decimal, ...],
+    right: tuple[Decimal, ...],
+) -> bool:
+    """Return True when linear dimensions (`cm`) match or are absent on both sides."""
+    return left == right
 
 
 def _resolve_normalized_measure(
@@ -261,11 +401,13 @@ def build_catalog_index(catalog: Sequence[CatalogMetadata]) -> CatalogIndex:
             item.base_unit,
             item.base_quantity,
         )
+        linear_dims = extract_linear_dimensions_cm(item.name)
         tokens = _clean_match_tokens(item.name, item.brand)
         indexed = _IndexedCatalogEntry(
             entry=item,
             norm_name=norm_name,
             measure=measure,
+            linear_dims=linear_dims,
             tokens=tokens,
             guard_tokens=tokens & _VARIANT_GUARD_TOKENS,
         )
@@ -338,71 +480,80 @@ def resolve_catalog_match(
             )
         return None
 
+    is_multi_variant = is_multi_variant_offer(name, unit, brand)
+
     # Layer 1A: Exact dedup_key match when all hits share one EAN (or no EAN conflict).
-    dedup_key = make_dedup_key(name, brand, unit)
-    dedup_hits = index.by_dedup_key.get(dedup_key, [])
-    if dedup_hits:
-        dedup_eans = {hit.ean for hit in dedup_hits if hit.ean}
-        if len(dedup_eans) == 1:
-            best = _pick_best_metadata(
-                dedup_hits,
-                supermarket_id=supermarket_id,
-                supermarket_slug=supermarket_slug,
-            )
-            if best is not None:
-                best_img = _pick_best_metadata(
+    if not is_multi_variant:
+        dedup_key = make_dedup_key(name, brand, unit)
+        dedup_hits = index.by_dedup_key.get(dedup_key, [])
+        if dedup_hits:
+            dedup_eans = {hit.ean for hit in dedup_hits if hit.ean}
+            if len(dedup_eans) == 1:
+                best = _pick_best_metadata(
                     dedup_hits,
+                    supermarket_id=supermarket_id,
+                    supermarket_slug=supermarket_slug,
+                )
+                if best is not None:
+                    best_img = _pick_best_metadata(
+                        dedup_hits,
+                        supermarket_id=supermarket_id,
+                        supermarket_slug=supermarket_slug,
+                        require_image=True,
+                    )
+                    return CatalogMatchResult(
+                        ean=next(iter(dedup_eans)),
+                        image_url=best_img.image_url if best_img else best.image_url,
+                        match_type="strict_ean",
+                    )
+
+    target_measure = _resolve_normalized_measure(name, unit, base_unit, base_quantity)
+    target_linear_dims = extract_linear_dimensions_cm(f"{name} {unit or ''}")
+    raw_tokens = _clean_match_tokens(name, brand)
+    target_tokens = raw_tokens - _MULTI_FLAVOR_TOKENS
+    brand_tokens = extract_brand_tokens(brand, supermarket_slug=supermarket_slug)
+
+    # Layer 1B: Normalized name match with compatible measure.
+    if not is_multi_variant:
+        norm_name = _normalize_key_part(name)
+        name_hits = index.by_norm_name.get(norm_name, [])
+        if name_hits:
+            compatible = [
+                item.entry
+                for item in name_hits
+                if (target_measure is None or _measures_compatible(target_measure, item.measure))
+                and linear_dimensions_compatible(target_linear_dims, item.linear_dims)
+            ]
+            comp_eans = {entry.ean for entry in compatible if entry.ean}
+            if len(comp_eans) == 1:
+                best = _pick_best_metadata(
+                    compatible,
+                    supermarket_id=supermarket_id,
+                    supermarket_slug=supermarket_slug,
+                )
+                best_img = _pick_best_metadata(
+                    compatible,
                     supermarket_id=supermarket_id,
                     supermarket_slug=supermarket_slug,
                     require_image=True,
                 )
+                fallback_img = best.image_url if best else None
                 return CatalogMatchResult(
-                    ean=next(iter(dedup_eans)),
-                    image_url=best_img.image_url if best_img else best.image_url,
+                    ean=next(iter(comp_eans)),
+                    image_url=best_img.image_url if best_img else fallback_img,
                     match_type="strict_ean",
                 )
 
-    target_measure = _resolve_normalized_measure(name, unit, base_unit, base_quantity)
-    raw_tokens = _clean_match_tokens(name, brand)
-    is_multi_flavor = bool(raw_tokens & _MULTI_FLAVOR_TOKENS) or (" ou " in name.lower())
-    target_tokens = raw_tokens - _MULTI_FLAVOR_TOKENS
-    brand_tokens = _clean_match_tokens(brand or "")
-
-    # Layer 1B: Normalized name match with compatible measure.
-    norm_name = _normalize_key_part(name)
-    name_hits = index.by_norm_name.get(norm_name, [])
-    if name_hits:
-        compatible = [
-            item.entry
-            for item in name_hits
-            if target_measure is None or _measures_compatible(target_measure, item.measure)
-        ]
-        comp_eans = {entry.ean for entry in compatible if entry.ean}
-        if len(comp_eans) == 1:
-            best = _pick_best_metadata(
-                compatible,
-                supermarket_id=supermarket_id,
-                supermarket_slug=supermarket_slug,
-            )
-            best_img = _pick_best_metadata(
-                compatible,
-                supermarket_id=supermarket_id,
-                supermarket_slug=supermarket_slug,
-                require_image=True,
-            )
-            return CatalogMatchResult(
-                ean=next(iter(comp_eans)),
-                image_url=best_img.image_url if best_img else (best.image_url if best else None),
-                match_type="strict_ean",
-            )
-
-    if len(target_tokens) < 2:
+    min_tokens = 1 if (target_measure is not None and brand_tokens) else 2
+    if len(target_tokens) < min_tokens:
         return None
 
     target_guards = target_tokens & _VARIANT_GUARD_TOKENS
     scored_candidates: list[tuple[_IndexedCatalogEntry, float, bool, bool]] = []
     for item in index.entries:
         if not _measures_compatible(target_measure, item.measure):
+            continue
+        if not linear_dimensions_compatible(target_linear_dims, item.linear_dims):
             continue
         if brand_tokens and not (brand_tokens & item.tokens):
             continue
@@ -438,7 +589,7 @@ def resolve_catalog_match(
         for item, score, same_sm, extra_guards in scored_candidates
         if item.entry.ean and not extra_guards
     ]
-    if not is_multi_flavor and strict_ean_candidates:
+    if not is_multi_variant and strict_ean_candidates:
         by_ean: dict[str, tuple[CatalogMetadata, float, bool]] = {}
         for item, score, same_sm in strict_ean_candidates:
             assert item.entry.ean is not None
