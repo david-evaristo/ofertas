@@ -26,6 +26,7 @@ from app.processing.savegnago_sitemap import (
     parse_pdp_html,
     parse_product_sitemap,
     parse_sitemap_index,
+    validate_pdp_against_product,
 )
 from app.services.catalog_migration import backfill_products_from_reference
 
@@ -54,6 +55,7 @@ class CatalogSyncReport:
     already_in_reference: int = 0
     pdp_fetched: int = 0
     pdp_failed: int = 0
+    pdp_rejected: int = 0
     reference_upserted: int = 0
     products_updated: int = 0
     dry_run: bool = False
@@ -501,10 +503,36 @@ async def sync_savegnago_catalog(
                     item_index, row, meta = item
                     _upsert_reference_entry(conn, meta)
                     report.reference_upserted += 1
+                    slug = meta.product_url.rstrip("/").removesuffix("/p").rsplit("/", 1)[-1]
+                    validation = validate_pdp_against_product(
+                        product_name=str(row["name"]),
+                        product_brand=row["brand"],
+                        product_unit=str(row["unit"]),
+                        product_base_unit=row["base_unit"],
+                        product_base_quantity=(
+                            None
+                            if row["base_quantity"] is None
+                            else Decimal(str(row["base_quantity"]))
+                        ),
+                        pdp=meta,
+                    )
+                    if not validation.is_valid:
+                        report.pdp_rejected += 1
+                        logger.info(
+                            "Rejected PDP %s for product %s (%s): %s",
+                            meta.product_url,
+                            row["id"],
+                            row["name"],
+                            validation.reason,
+                        )
+                        _emit_log(
+                            f"[{item_index}/{total}] {slug} -> rejected ({validation.reason})",
+                            on_log,
+                        )
+                        continue
                     updated = _apply_pdp_to_product(conn, row, meta)
                     if updated:
                         report.products_updated += 1
-                    slug = meta.product_url.rstrip("/").removesuffix("/p").rsplit("/", 1)[-1]
                     _emit_log(
                         f"[{item_index}/{total}] {slug} -> "
                         f"ean={meta.ean or '-'}, image={'yes' if meta.image_url else 'no'}"
