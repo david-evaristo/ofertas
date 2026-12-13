@@ -86,6 +86,7 @@ class GeminiFlyerExtractor:
         max_concurrency: int = 3,
         timeout_seconds: float = 45.0,
         max_retries: int = 3,
+        thinking_level: str | None = "minimal",
         prompt_version: str = PROMPT_VERSION,
         parser_version: str = PARSER_VERSION,
         prompt: str | None = None,
@@ -104,6 +105,7 @@ class GeminiFlyerExtractor:
         self._semaphore = asyncio.Semaphore(max(1, max_concurrency))
         self._timeout_seconds = timeout_seconds
         self._max_retries = max(0, max_retries)
+        self._thinking_level = thinking_level
         self._client: object | None = None
 
     def _get_client(self) -> object:
@@ -152,6 +154,11 @@ class GeminiFlyerExtractor:
                                 response_mime_type="application/json",
                                 response_schema=FlyerBandExtraction,
                                 temperature=0.1,
+                                thinking_config=(
+                                    types.ThinkingConfig(thinking_level=self._thinking_level)
+                                    if self._thinking_level is not None
+                                    else None
+                                ),
                             ),
                         ),
                         timeout=self._timeout_seconds,

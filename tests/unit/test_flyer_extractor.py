@@ -360,3 +360,42 @@ def test_merge_validates_combos_and_propagates_online_only() -> None:
         == "combo offer missing regular unit price"
     )
     assert by_name["Suco Combo Invalido"].review_reason == "combo_unit_price >= regular_price"
+
+
+async def test_gemini_extractor_passes_thinking_level() -> None:
+    """Pass ThinkingConfig with thinking_level when set and omit it when None."""
+    from types import SimpleNamespace
+
+    from google.genai import types
+
+    from app.processing.flyer_extractor import GeminiFlyerExtractor
+
+    captured_configs: list[object] = []
+
+    class _FakeModels:
+        """Fake async Gemini models namespace capturing request configs."""
+
+        async def generate_content(
+            self,
+            *,
+            model: str,
+            contents: object,
+            config: object,
+        ) -> object:
+            """Capture config and return an empty parsed band extraction."""
+            captured_configs.append(config)
+            return SimpleNamespace(parsed=FlyerBandExtraction(items=[]))
+
+    fake_client = SimpleNamespace(aio=SimpleNamespace(models=_FakeModels()))
+
+    default_extractor = GeminiFlyerExtractor(api_key="test-key")
+    default_extractor._client = fake_client
+    await default_extractor.extract_band(_band(1, 0))
+
+    disabled_config_extractor = GeminiFlyerExtractor(api_key="test-key", thinking_level=None)
+    disabled_config_extractor._client = fake_client
+    await disabled_config_extractor.extract_band(_band(1, 1))
+
+    assert captured_configs[0].thinking_config is not None
+    assert captured_configs[0].thinking_config.thinking_level == types.ThinkingLevel.MINIMAL
+    assert captured_configs[1].thinking_config is None
