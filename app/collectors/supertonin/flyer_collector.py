@@ -25,6 +25,10 @@ from app.config import Settings
 from app.domain.exceptions import CollectorError
 from app.domain.schemas import RawExtraction, RawOffer
 from app.persistence.repositories import ScrapeExtractionRepository
+from app.processing.catalog_enrichment import (
+    enrich_offers_from_online_catalog,
+    load_online_catalog_metadata,
+)
 from app.processing.flyer_extractor import (
     FlyerVisionExtractor,
     GeminiFlyerExtractor,
@@ -260,6 +264,9 @@ class SupertoninFlyerCollector(SupermarketCollector):
                 self.settings.flyer_retention_days,
                 supermarket_slug=self.supermarket_slug,
             )
+            if self._conn is not None and self._supermarket_id is not None and all_offers:
+                catalog = load_online_catalog_metadata(self._conn, self._supermarket_id)
+                all_offers = enrich_offers_from_online_catalog(all_offers, catalog)
             return all_offers
         finally:
             if owns_client:
