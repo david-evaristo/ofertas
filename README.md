@@ -464,6 +464,15 @@ Todas as variáveis são carregadas do `.env` via `pydantic-settings`. Use [`.en
 | `SUPERTONIN_CD_IDS` | `8` | Centros de distribuição monitorados (separados por vírgula). `8` é São Carlos. |
 | `SUPERTONIN_MAX_PAGES` | `100` | Limite de páginas por CD. |
 | `SUPERTONIN_PAGE_SIZE` | `100` | Itens por página solicitados à API. |
+| `FLYER_DPI` | `180` | Resolução de renderização das páginas dos encartes PDF. |
+| `FLYER_MAX_BAND_WIDTH_PX` | `2600` | Largura máxima (em px) por faixa renderizada. |
+| `FLYER_BANDS_PER_PAGE` | `3` | Número de faixas horizontais por página de encarte. |
+| `FLYER_OVERLAP_RATIO` | `0.15` | Sobreposição vertical entre faixas adjacentes. |
+| `FLYER_IMAGE_FORMAT` | `jpeg` | Formato das faixas enviadas ao LLM (`jpeg` ou `png`). |
+| `FLYER_JPEG_QUALITY` | `85` | Qualidade JPEG (`1`–`100`) usada quando `FLYER_IMAGE_FORMAT=jpeg`. |
+| `FLYER_LLM_MODEL` | `gemini-2.5-flash` | Modelo Gemini usado na extração estruturada dos encartes. |
+| `FLYER_LLM_MAX_CONCURRENCY` | `3` | Número máximo de faixas extraídas em paralelo. |
+| `FLYER_LLM_THINKING_LEVEL` | `minimal` | Nível de *thinking* do Gemini (`minimal`, `low`, `medium`, `high`). |
 | `API_DEFAULT_LIMIT` | `20` | Limite padrão de paginação. |
 | `API_MAX_LIMIT` | `100` | Limite máximo de paginação. |
 

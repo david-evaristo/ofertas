@@ -4,6 +4,7 @@ import hashlib
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Literal
 
 import pymupdf
 
@@ -22,14 +23,14 @@ class PdfDiagnosis:
 
 @dataclass(frozen=True)
 class PdfBand:
-    """Rendered PNG band of a PDF page ready for multimodal vision extraction."""
+    """Rendered image band of a PDF page ready for multimodal vision extraction."""
 
     page_number: int
     band_index: int
     image_bytes: bytes
     width: int
     height: int
-    mime_type: str = "image/png"
+    mime_type: str = "image/jpeg"
 
 
 def _open_pdf(pdf_source: bytes | Path) -> pymupdf.Document:
@@ -71,8 +72,10 @@ def slice_pdf_to_bands(
     bands_per_page: int = 3,
     overlap_ratio: float = 0.15,
     max_width_px: int | None = None,
+    image_format: Literal["jpeg", "png"] = "jpeg",
+    jpeg_quality: int = 85,
 ) -> list[PdfBand]:
-    """Render each PDF page into overlapping horizontal PNG bands."""
+    """Render each PDF page into overlapping horizontal image bands."""
     if dpi < 72:
         raise ValueError(f"dpi must be >= 72, got {dpi}")
     if bands_per_page < 1:
@@ -81,6 +84,15 @@ def slice_pdf_to_bands(
         raise ValueError(f"overlap_ratio must be in [0.0, 0.5), got {overlap_ratio}")
     if max_width_px is not None and max_width_px < 1:
         raise ValueError(f"max_width_px must be >= 1, got {max_width_px}")
+    normalized_format = image_format.lower().strip()
+    if normalized_format == "jpg":
+        normalized_format = "jpeg"
+    if normalized_format not in {"jpeg", "png"}:
+        raise ValueError(f"image_format must be 'jpeg' or 'png', got {image_format!r}")
+    if not 1 <= jpeg_quality <= 100:
+        raise ValueError(f"jpeg_quality must be in [1, 100], got {jpeg_quality}")
+
+    mime_type = "image/jpeg" if normalized_format == "jpeg" else "image/png"
 
     doc = _open_pdf(pdf_source)
     base_scale = dpi / 72.0
@@ -109,13 +121,18 @@ def slice_pdf_to_bands(
                     )
                 clip = pymupdf.Rect(0.0, y0, width, y1)
                 pixmap = page.get_pixmap(matrix=matrix, clip=clip, alpha=False)
+                if normalized_format == "jpeg":
+                    image_bytes = pixmap.tobytes("jpeg", jpg_quality=jpeg_quality)
+                else:
+                    image_bytes = pixmap.tobytes("png")
                 bands.append(
                     PdfBand(
                         page_number=page_idx,
                         band_index=band_idx,
-                        image_bytes=pixmap.tobytes("png"),
+                        image_bytes=image_bytes,
                         width=pixmap.width,
                         height=pixmap.height,
+                        mime_type=mime_type,
                     )
                 )
         return bands
