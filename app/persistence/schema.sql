@@ -226,9 +226,12 @@ CREATE TABLE IF NOT EXISTS catalog_reference (
     base_unit TEXT CHECK (base_unit IN ('kg', 'l', 'un')),
     base_quantity REAL CHECK (base_quantity IS NULL OR base_quantity > 0),
     image_url TEXT,
+    product_url TEXT,
+    category_path TEXT,
     dedup_key TEXT NOT NULL,
     source TEXT NOT NULL DEFAULT 'site_extract',
     imported_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+    updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
     UNIQUE (supermarket_slug, dedup_key)
 );
 
@@ -238,3 +241,7 @@ CREATE INDEX IF NOT EXISTS idx_catalog_reference_ean
 
 CREATE INDEX IF NOT EXISTS idx_catalog_reference_measure
     ON catalog_reference (supermarket_slug, base_unit, base_quantity);
+
+CREATE INDEX IF NOT EXISTS idx_catalog_reference_product_url
+    ON catalog_reference (supermarket_slug, product_url)
+    WHERE product_url IS NOT NULL;
