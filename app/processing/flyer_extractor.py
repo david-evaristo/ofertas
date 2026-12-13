@@ -362,16 +362,21 @@ def merge_band_extractions(
         (ext.pdf_valid_from for _, ext in band_results if ext.pdf_valid_from),
         None,
     )
-    pdf_valid_until = next(
-        (ext.pdf_valid_until for _, ext in band_results if ext.pdf_valid_until),
-        None,
-    )
+    pdf_dates = [ext.pdf_valid_until for _, ext in band_results if ext.pdf_valid_until]
+    if html_valid_until and html_valid_until in pdf_dates:
+        pdf_valid_until: str | None = html_valid_until
+    else:
+        pdf_valid_until = pdf_dates[0] if pdf_dates else None
 
-    date_mismatch = (
-        html_valid_until is not None
-        and pdf_valid_until is not None
-        and html_valid_until != pdf_valid_until
-    )
+    # Only flag a date mismatch when month/day actually differ (or when the PDF
+    # year is not simply a past-year guess on a yearless flyer).
+    date_mismatch = False
+    if html_valid_until is not None and pdf_valid_until is not None:
+        if html_valid_until != pdf_valid_until:
+            same_month_day = html_valid_until[5:10] == pdf_valid_until[5:10]
+            past_year_guess = pdf_valid_until[:4] < html_valid_until[:4]
+            if not (same_month_day and past_year_guess):
+                date_mismatch = True
 
     # Track distinct regular prices seen per (normalized_name, normalized_unit) across bands.
     prices_by_product: dict[tuple[str, str], set[Decimal | None]] = {}

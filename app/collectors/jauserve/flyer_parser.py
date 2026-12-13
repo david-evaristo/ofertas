@@ -277,8 +277,10 @@ def merged_items_to_raw_offers(
             )
 
         valid_from = parse_iso_datetime(merged.pdf_valid_from, end_of_day=False)
+        # Prefer the authoritative HTML listing expiration date when present, since
+        # flyer PDFs frequently omit the year and vision models may guess a past year.
         valid_until = parse_iso_datetime(
-            merged.pdf_valid_until or listing_item.html_valid_until,
+            listing_item.html_valid_until or merged.pdf_valid_until,
             end_of_day=True,
         )
 
