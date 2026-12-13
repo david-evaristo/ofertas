@@ -1,0 +1,243 @@
+"""Unit tests for flyer band extraction caching, resumption, and deterministic merge."""
+
+import sqlite3
+from collections.abc import Iterator
+
+import pytest
+
+from app.domain.exceptions import CollectorError
+from app.domain.schemas import FlyerBandExtraction, FlyerItemExtraction
+from app.persistence.database import connect, init_db
+from app.persistence.repositories import (
+    ScrapeExtractionRepository,
+    ScrapeRunRepository,
+    SupermarketRepository,
+)
+from app.processing.flyer_extractor import (
+    extract_flyer_bands_with_cache,
+    merge_band_extractions,
+)
+from app.processing.pdf_slicer import PdfBand
+
+
+@pytest.fixture
+def conn() -> Iterator[sqlite3.Connection]:
+    """Provide an initialized in-memory database."""
+    connection = connect(":memory:")
+    init_db(connection)
+    try:
+        yield connection
+    finally:
+        connection.close()
+
+
+class FakeVisionExtractor:
+    """Fake multimodal extractor for offline caching and resumption tests."""
+
+    def __init__(self, responses: dict[tuple[int, int], FlyerBandExtraction | Exception]) -> None:
+        """Store scripted responses or exceptions per `(page_number, band_index)`."""
+        self.model_name = "gemini-2.5-flash"
+        self.prompt_version = "v1"
+        self.parser_version = "v1"
+        self._responses = responses
+        self.calls: list[tuple[int, int]] = []
+
+    async def extract_band(
+        self,
+        band: PdfBand,
+        *,
+        campaign_title: str | None = None,
+    ) -> FlyerBandExtraction:
+        """Return the scripted extraction or raise the scripted error."""
+        key = (band.page_number, band.band_index)
+        self.calls.append(key)
+        outcome = self._responses[key]
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+
+def _band(page: int, index: int) -> PdfBand:
+    """Build a minimal synthetic PDF band."""
+    return PdfBand(
+        page_number=page,
+        band_index=index,
+        image_bytes=b"\x89PNG\r\n\x1a\n",
+        width=100,
+        height=100,
+    )
+
+
+async def test_extract_flyer_bands_resumes_failed_band_and_reuses_cache(
+    conn: sqlite3.Connection,
+) -> None:
+    """Persist per-band extractions, resume only failed bands, and reuse full cache."""
+    supermarket_id = SupermarketRepository(conn).upsert(
+        "jauserve", "Jau Serve", "https://jauservesupermercados.com.br", "Sao Carlos"
+    )
+    runs = ScrapeRunRepository(conn)
+    repo = ScrapeExtractionRepository(conn)
+    bands = [_band(1, 0), _band(1, 1)]
+
+    # Run 1: band (1, 0) succeeds, band (1, 1) fails.
+    run1 = runs.start(supermarket_id)
+    extractor1 = FakeVisionExtractor(
+        {
+            (1, 0): FlyerBandExtraction(
+                items=[FlyerItemExtraction(name="Arroz 5kg", regular_price=18.90)],
+                pdf_valid_until="2026-12-13",
+            ),
+            (1, 1): RuntimeError("429 rate limit"),
+        }
+    )
+    with pytest.raises(CollectorError):
+        await extract_flyer_bands_with_cache(
+            bands,
+            extractor=extractor1,
+            extraction_repo=repo,
+            scrape_run_id=run1,
+            supermarket_id=supermarket_id,
+            payload_sha256="pdf-sha-1",
+            source_url="https://example.com/flyer.pdf",
+            file_path="data/flyers/jauserve/pdf-sha-1.pdf",
+            file_size_bytes=1234,
+            campaign_key="weekend",
+            html_valid_until="2026-12-13",
+            on_band_persisted=conn.commit,
+        )
+    assert sorted(extractor1.calls) == [(1, 0), (1, 1)]
+    assert len(repo.list_by_run(run1)) == 2
+
+    # Run 2: only band (1, 1) is retried; band (1, 0) comes from cache.
+    run2 = runs.start(supermarket_id)
+    extractor2 = FakeVisionExtractor(
+        {
+            (1, 0): RuntimeError("should not be called"),
+            (1, 1): FlyerBandExtraction(
+                items=[FlyerItemExtraction(name="Feijao 1kg", regular_price=6.99)],
+                pdf_valid_until="2026-12-13",
+            ),
+        }
+    )
+    resumed = await extract_flyer_bands_with_cache(
+        bands,
+        extractor=extractor2,
+        extraction_repo=repo,
+        scrape_run_id=run2,
+        supermarket_id=supermarket_id,
+        payload_sha256="pdf-sha-1",
+        source_url="https://example.com/flyer.pdf",
+        file_path="data/flyers/jauserve/pdf-sha-1.pdf",
+        file_size_bytes=1234,
+        campaign_key="weekend",
+        html_valid_until="2026-12-13",
+        on_band_persisted=conn.commit,
+    )
+    assert extractor2.calls == [(1, 1)]
+    assert len(resumed) == 2
+
+    # Run 3: all bands cached -> zero LLM calls.
+    run3 = runs.start(supermarket_id)
+    extractor3 = FakeVisionExtractor({})
+    cached = await extract_flyer_bands_with_cache(
+        bands,
+        extractor=extractor3,
+        extraction_repo=repo,
+        scrape_run_id=run3,
+        supermarket_id=supermarket_id,
+        payload_sha256="pdf-sha-1",
+        source_url="https://example.com/flyer.pdf",
+        file_path="data/flyers/jauserve/pdf-sha-1.pdf",
+        file_size_bytes=1234,
+        campaign_key="weekend",
+        html_valid_until="2026-12-13",
+    )
+    assert extractor3.calls == []
+    assert [ext.items[0].name for _, ext in cached] == ["Arroz 5kg", "Feijao 1kg"]
+
+
+def test_merge_band_extractions_deduplicates_and_flags_review_rules() -> None:
+    """Apply composite dedup and deterministic `needs_review` rules."""
+    b0 = _band(1, 0)
+    b1 = _band(1, 1)
+    band_results = [
+        (
+            b0,
+            FlyerBandExtraction(
+                pdf_valid_from="2026-12-11",
+                pdf_valid_until="2026-12-14",
+                items=[
+                    FlyerItemExtraction(
+                        name="Orquidea Phalaenopsis Pote 12",
+                        unit="un",
+                        regular_price=32.98,
+                        only_stores=["10", "22", "32"],
+                        store_scope="specific",
+                    ),
+                    FlyerItemExtraction(
+                        name="Cafe Torrado 500g",
+                        unit="un",
+                        regular_price=15.90,
+                        club_price=16.50,
+                        club_type="jauserve_plus",
+                    ),
+                ],
+            ),
+        ),
+        (
+            b1,
+            FlyerBandExtraction(
+                pdf_valid_from="2026-12-11",
+                pdf_valid_until="2026-12-14",
+                items=[
+                    # Same product & price in overlapping band -> deduplicated cleanly
+                    FlyerItemExtraction(
+                        name="Orquidea Phalaenopsis Pote 12",
+                        unit="un",
+                        regular_price=32.98,
+                        only_stores=["10", "22", "32"],
+                        store_scope="specific",
+                    ),
+                    # Distinct variant (Pote 15) -> preserved
+                    FlyerItemExtraction(
+                        name="Orquidea Phalaenopsis Pote 15",
+                        unit="un",
+                        regular_price=34.98,
+                    ),
+                    # Overlapping conflict: Cafe Torrado 500g with different regular_price
+                    FlyerItemExtraction(
+                        name="Cafe Torrado 500g",
+                        unit="un",
+                        regular_price=14.90,
+                        confidence=0.55,
+                        store_scope="unknown",
+                    ),
+                ],
+            ),
+        ),
+    ]
+
+    merged = merge_band_extractions(
+        band_results,
+        html_valid_until="2026-12-13",
+        known_store_numbers=["06", "07", "09", "10", "13", "18", "22", "32"],
+        confidence_threshold=0.70,
+    )
+
+    assert len(merged) == 4
+    by_key = {(m.item.name, m.item.regular_price): m for m in merged}
+
+    # Date mismatch flags every item in the flyer
+    pote12 = by_key[("Orquidea Phalaenopsis Pote 12", 32.98)]
+    assert pote12.needs_review is True
+    assert "html_valid_until != pdf_valid_until" in (pote12.review_reason or "")
+
+    # Conflicting price, club_price >= regular_price, low confidence, and unknown scope flagged
+    cafe_bad = by_key[("Cafe Torrado 500g", 15.90)]
+    assert "club_price >= regular_price" in (cafe_bad.review_reason or "")
+    assert "conflicting prices across overlapping bands" in (cafe_bad.review_reason or "")
+
+    cafe_conflict = by_key[("Cafe Torrado 500g", 14.90)]
+    assert "low extraction confidence" in (cafe_conflict.review_reason or "")
+    assert "unknown store scope" in (cafe_conflict.review_reason or "")
+    assert "conflicting prices across overlapping bands" in (cafe_conflict.review_reason or "")
