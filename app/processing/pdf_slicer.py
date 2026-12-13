@@ -140,6 +140,23 @@ def slice_pdf_to_bands(
         doc.close()
 
 
+def store_flyer_pdf(
+    pdf_bytes: bytes,
+    storage_dir: Path,
+    *,
+    supermarket_slug: str = "jauserve",
+) -> tuple[str, Path, int, bool]:
+    """Compute SHA-256, persist the flyer PDF idempotently, and report cache hit."""
+    sha256 = hashlib.sha256(pdf_bytes).hexdigest()
+    target_dir = storage_dir / supermarket_slug
+    target_dir.mkdir(parents=True, exist_ok=True)
+    target_path = target_dir / f"{sha256}.pdf"
+    was_cached = target_path.exists()
+    if not was_cached:
+        target_path.write_bytes(pdf_bytes)
+    return sha256, target_path, len(pdf_bytes), was_cached
+
+
 def save_flyer_pdf(
     pdf_bytes: bytes,
     storage_dir: Path,
@@ -147,13 +164,12 @@ def save_flyer_pdf(
     supermarket_slug: str = "jauserve",
 ) -> tuple[str, Path, int]:
     """Compute SHA-256 and persist the original flyer PDF to disk idempotently."""
-    sha256 = hashlib.sha256(pdf_bytes).hexdigest()
-    target_dir = storage_dir / supermarket_slug
-    target_dir.mkdir(parents=True, exist_ok=True)
-    target_path = target_dir / f"{sha256}.pdf"
-    if not target_path.exists():
-        target_path.write_bytes(pdf_bytes)
-    return sha256, target_path, len(pdf_bytes)
+    sha256, target_path, size_bytes, _ = store_flyer_pdf(
+        pdf_bytes,
+        storage_dir,
+        supermarket_slug=supermarket_slug,
+    )
+    return sha256, target_path, size_bytes
 
 
 def cleanup_expired_flyers(

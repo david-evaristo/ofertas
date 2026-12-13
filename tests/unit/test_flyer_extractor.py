@@ -6,7 +6,7 @@ from collections.abc import Iterator
 import pytest
 
 from app.domain.exceptions import CollectorError
-from app.domain.schemas import FlyerBandExtraction, FlyerItemExtraction
+from app.domain.schemas import FlyerBandExtraction, FlyerItemExtraction, RawExtraction
 from app.persistence.database import connect, init_db
 from app.persistence.repositories import (
     ScrapeExtractionRepository,
@@ -399,3 +399,92 @@ async def test_gemini_extractor_passes_thinking_level() -> None:
     assert captured_configs[0].thinking_config is not None
     assert captured_configs[0].thinking_config.thinking_level == types.ThinkingLevel.MINIMAL
     assert captured_configs[1].thinking_config is None
+
+
+async def test_extract_flyer_bands_logs_cache_and_band_counters(
+    conn: sqlite3.Connection,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Log cache breakdown, per-band progress counters, and summary metrics."""
+    import logging
+
+    from app.processing.flyer_extractor import BandExtractionSummary
+
+    sm_id = SupermarketRepository(conn).upsert(
+        "jauserve", "Jau Serve", "https://www.jauserve.com.br", "Sao Carlos"
+    )
+    run_id = ScrapeRunRepository(conn).start(sm_id)
+    repo = ScrapeExtractionRepository(conn)
+    repo.insert(
+        RawExtraction(
+            scrape_run_id=run_id,
+            supermarket_id=sm_id,
+            channel="physical",
+            campaign_key="camp-log",
+            extraction_type="flyer_pdf_band",
+            source_url="https://example.com/flyer.pdf",
+            page_number=1,
+            band_index=0,
+            payload_sha256="sha-log-1",
+            model_name="gemini-2.5-flash",
+            prompt_version="v1",
+            parser_version="v1",
+            status="success",
+            raw_payload=FlyerBandExtraction(
+                items=[FlyerItemExtraction(name="Item 1", regular_price=5.0)]
+            ).model_dump_json(),
+        )
+    )
+    repo.insert(
+        RawExtraction(
+            scrape_run_id=run_id,
+            supermarket_id=sm_id,
+            channel="physical",
+            campaign_key="camp-log",
+            extraction_type="flyer_pdf_band",
+            source_url="https://example.com/flyer.pdf",
+            page_number=1,
+            band_index=1,
+            payload_sha256="sha-log-1",
+            model_name="gemini-2.5-flash",
+            prompt_version="v1",
+            parser_version="v1",
+            status="failed",
+            error="timeout",
+            raw_payload='{"error": "timeout"}',
+        )
+    )
+
+    extractor = FakeVisionExtractor(
+        responses={
+            (1, 1): FlyerBandExtraction(
+                items=[FlyerItemExtraction(name="Item 2", regular_price=7.0)]
+            ),
+            (1, 2): FlyerBandExtraction(items=[]),
+        }
+    )
+    summaries: list[BandExtractionSummary] = []
+
+    with caplog.at_level(logging.INFO, logger="app.processing.flyer_extractor"):
+        await extract_flyer_bands_with_cache(
+            [_band(1, 0), _band(1, 1), _band(1, 2)],
+            extractor=extractor,
+            extraction_repo=repo,
+            scrape_run_id=run_id,
+            supermarket_id=sm_id,
+            payload_sha256="sha-log-1",
+            source_url="https://example.com/flyer.pdf",
+            file_path=None,
+            file_size_bytes=1024,
+            campaign_key="camp-log",
+            on_summary=summaries.append,
+        )
+
+    messages = "\n".join(record.getMessage() for record in caplog.records)
+    assert "[camp-log] Band cache: 1/3 cached, 2 pending (retrying_failed=1, fresh=1)" in messages
+    assert "Band 2/3 done (p1b1): items=1" in messages
+    assert "Band 3/3 done (p1b2): items=0" in messages
+    assert len(summaries) == 1
+    assert summaries[0].cached_bands == 1
+    assert summaries[0].resumed_failed_bands == 1
+    assert summaries[0].llm_calls == 2

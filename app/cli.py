@@ -7,10 +7,17 @@ import logging
 import sqlite3
 import sys
 from collections.abc import Sequence
+from dataclasses import asdict
+from pathlib import Path
 
 from app.config import Settings, get_settings
 from app.domain.exceptions import OffersError
-from app.logging_config import setup_logging
+from app.logging_config import (
+    build_collection_log_path,
+    cleanup_expired_logs,
+    log_context,
+    setup_logging,
+)
 from app.persistence.database import get_connection, init_db
 from app.persistence.repositories import ScrapeRunRepository
 from app.services.catalog_stats import catalog_counts
@@ -27,52 +34,100 @@ def _init_db(args: argparse.Namespace, settings: Settings) -> int:
     return 0
 
 
-def _collect(args: argparse.Namespace, settings: Settings) -> int:
+def _collect(
+    args: argparse.Namespace,
+    settings: Settings,
+    *,
+    log_file: Path | None = None,
+) -> int:
     """Run a collector and persist the offers it returns."""
     emit_json = bool(getattr(args, "json", False))
-    logger.info(
-        "Collection command started for %s (database: %s)",
-        args.slug,
-        settings.database_path,
-    )
-    with get_connection(settings.database_path) as conn:
-        init_db(conn)
-        report = asyncio.run(run_collection(conn, args.slug, settings=settings))
-
-    logger.info(
-        "Collection command finished for %s: status=%s found=%d new=%d "
-        "updated=%d deactivated=%d invalid=%d run=%d",
-        report.supermarket_slug,
-        report.status,
-        report.items_found,
-        report.items_new,
-        report.items_updated,
-        report.items_deactivated,
-        report.parse_errors,
-        report.run_id,
-    )
-    if emit_json:
-        print(
-            json.dumps(
-                {
-                    "slug": report.supermarket_slug,
-                    "status": report.status,
-                    "items_found": report.items_found,
-                    "items_new": report.items_new,
-                    "items_updated": report.items_updated,
-                    "items_deactivated": report.items_deactivated,
-                    "parse_errors": report.parse_errors,
-                    "run_id": report.run_id,
-                }
+    with log_context(slug=args.slug):
+        if settings.log_to_file:
+            removed_logs = cleanup_expired_logs(
+                settings.log_dir,
+                settings.log_retention_days,
             )
+            if removed_logs:
+                logger.info("Removed %d expired collection log file(s)", removed_logs)
+        logger.info(
+            "Collection command started for %s (database: %s%s)",
+            args.slug,
+            settings.database_path,
+            f", log: {log_file}" if log_file is not None else "",
         )
+        with get_connection(settings.database_path) as conn:
+            init_db(conn)
+            report = asyncio.run(run_collection(conn, args.slug, settings=settings))
+
+        logger.info(
+            "Collection command finished for %s: status=%s found=%d new=%d "
+            "updated=%d deactivated=%d invalid=%d needs_review=%d club=%d "
+            "elapsed=%.2fs run=%d",
+            report.supermarket_slug,
+            report.status,
+            report.items_found,
+            report.items_new,
+            report.items_updated,
+            report.items_deactivated,
+            report.parse_errors,
+            report.needs_review_count,
+            report.club_offers_count,
+            report.elapsed_seconds,
+            report.run_id,
+        )
+    telemetry = report.telemetry
+    if emit_json:
+        payload: dict[str, object] = {
+            "slug": report.supermarket_slug,
+            "status": report.status,
+            "items_found": report.items_found,
+            "items_new": report.items_new,
+            "items_updated": report.items_updated,
+            "items_deactivated": report.items_deactivated,
+            "parse_errors": report.parse_errors,
+            "needs_review_count": report.needs_review_count,
+            "club_offers_count": report.club_offers_count,
+            "elapsed_seconds": round(report.elapsed_seconds, 2),
+            "collect_seconds": round(report.collect_seconds, 2),
+            "persist_seconds": round(report.persist_seconds, 2),
+            "run_id": report.run_id,
+            "log_file": str(log_file) if log_file is not None else None,
+        }
+        if telemetry is not None:
+            payload["campaigns"] = [asdict(c) for c in telemetry.campaigns]
+            payload["enrichment"] = {
+                "matched_offers": telemetry.enriched_offers,
+                "ean_added": telemetry.enriched_ean,
+                "image_url_added": telemetry.enriched_image_url,
+            }
+        print(json.dumps(payload))
     else:
         print(
             f"Collected {report.items_found} offers from {report.supermarket_slug}: "
             f"{report.items_new} new, {report.items_updated} updated, "
-            f"{report.items_deactivated} deactivated, {report.parse_errors} invalid "
-            f"(status: {report.status}, run: {report.run_id})"
+            f"{report.items_deactivated} deactivated, {report.parse_errors} invalid, "
+            f"{report.needs_review_count} needs_review, {report.club_offers_count} club "
+            f"(status: {report.status}, run: {report.run_id}, "
+            f"elapsed: {report.elapsed_seconds:.2f}s)"
         )
+        if telemetry is not None and telemetry.campaigns:
+            for camp in telemetry.campaigns:
+                print(
+                    f"  - campaign={camp.campaign_key}: "
+                    f"bands={camp.bands_cached}/{camp.bands_total} cached, "
+                    f"llm_calls={camp.bands_llm}, "
+                    f"offers={camp.offers_emitted}, "
+                    f"needs_review={camp.needs_review_count}, "
+                    f"elapsed={camp.elapsed_seconds:.2f}s"
+                )
+            if telemetry.enriched_offers:
+                print(
+                    f"  - catalog_enrichment: {telemetry.enriched_offers} matched "
+                    f"(ean={telemetry.enriched_ean}, image_url={telemetry.enriched_image_url})"
+                )
+        if log_file is not None:
+            print(f"Log file: {log_file}")
     return 0 if report.status == "success" else 1
 
 
@@ -152,9 +207,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     settings = get_settings()
     log_stream = sys.stderr if getattr(args, "json", False) else None
-    setup_logging(settings.log_level, stream=log_stream)
+    log_file: Path | None = None
+    if args.command == "collect" and settings.log_to_file:
+        log_file = build_collection_log_path(settings.log_dir, args.slug)
+    setup_logging(settings.log_level, stream=log_stream, log_file=log_file)
 
     try:
+        if args.command == "collect":
+            return int(_collect(args, settings, log_file=log_file))
         return int(args.handler(args, settings))
     except OffersError as exc:
         logger.error("%s", exc)
