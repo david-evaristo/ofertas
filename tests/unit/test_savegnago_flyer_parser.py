@@ -5,7 +5,9 @@ from decimal import Decimal
 from pathlib import Path
 
 from app.collectors.savegnago.flyer_parser import (
+    CatalogMetadata,
     SavegnagoFlyerListingItem,
+    enrich_offers_from_catalog,
     extract_dates_from_pdf_text,
     filter_enabled_campaigns,
     merged_items_to_raw_offers,
@@ -13,8 +15,9 @@ from app.collectors.savegnago.flyer_parser import (
     parse_flyer_listing_html,
     resolve_sao_carlos_stores,
 )
-from app.domain.schemas import FlyerBandExtraction, FlyerItemExtraction
+from app.domain.schemas import FlyerBandExtraction, FlyerItemExtraction, RawOffer
 from app.processing.flyer_extractor import merge_band_extractions
+from app.processing.normalizer import make_dedup_key
 from app.processing.pdf_slicer import PdfBand
 
 _FIXTURE_HTML = Path("tests/fixtures/savegnago_saocarlos_flyers.html")
@@ -201,3 +204,86 @@ def test_merged_items_flags_missing_validity_date() -> None:
     assert offers[0].store_region_keys == ["store-29", "store-35"]
     assert offers[0].needs_review is True
     assert "missing validity date" in (offers[0].review_reason or "")
+
+
+def test_enrich_offers_from_catalog_exact_canonical_and_ambiguous() -> None:
+    """Enrich exact and unique canonical matches while rejecting ambiguous ones."""
+    catalog = [
+        CatalogMetadata(
+            name="Cafe Caboclo 500g",
+            brand="Caboclo",
+            dedup_key=make_dedup_key("Cafe Caboclo 500g", "Caboclo", "500g"),
+            ean="7891000100103",
+            image_url="https://savegnago.vteximg.com.br/cafe.jpg",
+        ),
+        CatalogMetadata(
+            name="Arroz Tipo 1 4R Pacote 5kg",
+            brand="4R",
+            dedup_key=make_dedup_key("Arroz Tipo 1 4R Pacote 5kg", "4R", "un"),
+            ean="7896000200205",
+            image_url="https://savegnago.vteximg.com.br/arroz.jpg",
+        ),
+        CatalogMetadata(
+            name="Iogurte Grego Danone Morango 90g",
+            brand="Danone",
+            dedup_key=make_dedup_key("Iogurte Grego Danone Morango 90g", "Danone", "un"),
+            ean="7891025100011",
+            image_url="https://savegnago.vteximg.com.br/danone-morango.jpg",
+        ),
+        CatalogMetadata(
+            name="Iogurte Grego Danone Tradicional 90g",
+            brand="Danone",
+            dedup_key=make_dedup_key("Iogurte Grego Danone Tradicional 90g", "Danone", "un"),
+            ean="7891025100028",
+            image_url="https://savegnago.vteximg.com.br/danone-tradicional.jpg",
+        ),
+    ]
+
+    offers = [
+        # Exact dedup_key match
+        RawOffer(
+            supermarket_slug="savegnago",
+            channel="physical",
+            name="Cafe Caboclo 500g",
+            brand="Caboclo",
+            unit="500g",
+            raw_current_price=Decimal("22.90"),
+            raw_club_price=Decimal("19.90"),
+            source_url="https://imagens.savegnagoonline.com.br/Sao_Carlos.pdf",
+        ),
+        # Unique canonical match (tokens + measure)
+        RawOffer(
+            supermarket_slug="savegnago",
+            channel="physical",
+            name="Arroz Tipo 1 4R 5kg",
+            brand="4R",
+            unit="5kg",
+            raw_current_price=Decimal("19.90"),
+            source_url="https://imagens.savegnagoonline.com.br/Sao_Carlos.pdf",
+        ),
+        # Ambiguous match (2 flavors match "Iogurte Grego Danone 90g") -> not enriched
+        RawOffer(
+            supermarket_slug="savegnago",
+            channel="physical",
+            name="Iogurte Grego Danone 90g",
+            brand="Danone",
+            unit="90g",
+            raw_current_price=Decimal("4.99"),
+            source_url="https://imagens.savegnagoonline.com.br/Revista-digital02.pdf",
+        ),
+    ]
+
+    enriched = enrich_offers_from_catalog(offers, catalog)
+    assert len(enriched) == 3
+
+    assert enriched[0].ean == "7891000100103"
+    assert enriched[0].image_url == "https://savegnago.vteximg.com.br/cafe.jpg"
+    assert enriched[0].raw_current_price == Decimal("22.90")
+    assert enriched[0].raw_club_price == Decimal("19.90")
+    assert enriched[0].channel == "physical"
+
+    assert enriched[1].ean == "7896000200205"
+    assert enriched[1].image_url == "https://savegnago.vteximg.com.br/arroz.jpg"
+
+    assert enriched[2].ean is None
+    assert enriched[2].image_url is None

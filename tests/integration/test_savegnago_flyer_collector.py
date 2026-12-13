@@ -190,7 +190,19 @@ async def test_savegnago_physical_end_to_end_caching_stores_and_channel_isolatio
                 unit="1kg",
                 raw_current_price=Decimal("10.00"),
                 source_url="https://www.savegnago.com.br/produto-so-online",
-            )
+            ),
+            RawOffer(
+                supermarket_slug="savegnago",
+                store_region_key="13563-150",
+                external_id="online-cafe-1",
+                ean="7891000100103",
+                name="Cafe Caboclo 500g",
+                brand="Caboclo",
+                unit="500g",
+                image_url="https://savegnago.vteximg.com.br/cafe.jpg",
+                raw_current_price=Decimal("24.90"),
+                source_url="https://www.savegnago.com.br/cafe-caboclo",
+            ),
         ],
         supermarket_slug="savegnago",
         store_region_key="13563-150",
@@ -227,13 +239,15 @@ async def test_savegnago_physical_end_to_end_caching_stores_and_channel_isolatio
         supermarket="savegnago", channel="online", active=True
     )
     assert physical_page.total == 2
-    assert online_page.total == 1
-    assert online_page.items[0].product_name == "Produto So Online 1kg"
+    assert online_page.total == 2
+    assert any(o.product_name == "Produto So Online 1kg" for o in online_page.items)
 
     by_campaign = {offer.campaign_key: offer for offer in physical_page.items}
     cafe = by_campaign["ofertas-da-semana"]
     assert cafe.club_type == "save_ganhe"
+    assert cafe.current_price == Decimal("22.90")
     assert cafe.club_price == Decimal("19.90")
+    assert cafe.image_url == "https://savegnago.vteximg.com.br/cafe.jpg"
     assert cafe.store_scope == "all"
     assert len(ProductRepository(conn).list_offer_store_ids(cafe.id)) == 3
 

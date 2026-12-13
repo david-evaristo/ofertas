@@ -17,9 +17,11 @@ from app.collectors.registry import registry
 from app.collectors.savegnago.flyer_parser import (
     SAVEGNAGO_EXTRACTION_PROMPT,
     SAVEGNAGO_PROMPT_VERSION,
+    enrich_offers_from_catalog,
     extract_dates_from_pdf_text,
     extract_pdf_text,
     filter_enabled_campaigns,
+    load_vtex_catalog_metadata,
     merged_items_to_raw_offers,
     parse_flyer_listing_html,
 )
@@ -271,6 +273,9 @@ class SavegnagoFlyerCollector(SupermarketCollector):
                 self.settings.flyer_retention_days,
                 supermarket_slug=self.supermarket_slug,
             )
+            if self._conn is not None and self._supermarket_id is not None and all_offers:
+                catalog = load_vtex_catalog_metadata(self._conn, self._supermarket_id)
+                all_offers = enrich_offers_from_catalog(all_offers, catalog)
             return all_offers
         finally:
             if owns_client:

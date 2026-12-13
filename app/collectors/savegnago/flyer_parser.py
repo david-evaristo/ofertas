@@ -3,6 +3,7 @@
 import hashlib
 import html
 import re
+import sqlite3
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -15,6 +16,7 @@ import pymupdf
 from app.domain.schemas import RawOffer, StoreScope
 from app.processing.categories import slugify
 from app.processing.flyer_extractor import MergedFlyerItem
+from app.processing.normalizer import _normalize_key_part, make_dedup_key
 
 SAVEGNAGO_PROMPT_VERSION = "savegnago-v1"
 
@@ -71,6 +73,10 @@ _RANGE_FULL_RE = re.compile(
     re.IGNORECASE,
 )
 _SINGLE_FULL_DATE_RE = re.compile(r"\b(\d{1,2})/(\d{1,2})/(\d{2,4})\b")
+_MEASURE_RE = re.compile(r"\b(\d+(?:[.,]\d+)?)\s*(kg|g|mg|ml|l|un|unid|rolos?)\b", re.IGNORECASE)
+_STOP_TOKENS = frozenset(
+    {"a", "com", "da", "das", "de", "do", "dos", "e", "em", "o", "para", "sem"}
+)
 
 
 @dataclass(frozen=True)
@@ -381,3 +387,123 @@ def merged_items_to_raw_offers(
             )
         )
     return offers
+
+
+@dataclass(frozen=True)
+class CatalogMetadata:
+    """Existing online catalog metadata used to enrich physical flyer offers."""
+
+    name: str
+    brand: str | None
+    dedup_key: str
+    ean: str | None
+    image_url: str | None
+
+
+def load_vtex_catalog_metadata(
+    conn: sqlite3.Connection,
+    supermarket_id: int,
+) -> list[CatalogMetadata]:
+    """Load `ean` and `image_url` metadata from existing supermarket products."""
+    rows = conn.execute(
+        """
+        SELECT name, brand, dedup_key, ean, image_url
+        FROM products
+        WHERE supermarket_id = ?
+          AND (ean IS NOT NULL OR image_url IS NOT NULL)
+        """,
+        (supermarket_id,),
+    ).fetchall()
+    return [
+        CatalogMetadata(
+            name=row["name"],
+            brand=row["brand"],
+            dedup_key=row["dedup_key"],
+            ean=row["ean"],
+            image_url=row["image_url"],
+        )
+        for row in rows
+    ]
+
+
+def _extract_measure(text: str) -> str | None:
+    """Extract normalized weight/volume/count measure (e.g. '500g', '1kg', '350ml')."""
+    match = _MEASURE_RE.search(text)
+    if match is None:
+        return None
+    amount = match.group(1).replace(",", ".")
+    if "." in amount:
+        amount = amount.rstrip("0").rstrip(".")
+    unit = match.group(2).lower()
+    if unit.startswith("unid"):
+        unit = "un"
+    elif unit.startswith("rolo"):
+        unit = "rolos"
+    return f"{amount}{unit}"
+
+
+def _significant_tokens(text: str) -> set[str]:
+    """Return normalized non-stopword tokens of length >= 2 for canonical matching."""
+    slug = _normalize_key_part(text)
+    return {
+        token
+        for token in slug.split("-")
+        if len(token) >= 2 and token not in _STOP_TOKENS
+    }
+
+
+def enrich_offers_from_catalog(
+    offers: Sequence[RawOffer],
+    catalog: Sequence[CatalogMetadata],
+) -> list[RawOffer]:
+    """Conservatively enrich `ean` and `image_url` from existing VTEX catalog rows."""
+    if not catalog:
+        return list(offers)
+
+    by_dedup_key: dict[str, CatalogMetadata] = {entry.dedup_key: entry for entry in catalog}
+    by_brand: dict[str, list[CatalogMetadata]] = {}
+    for entry in catalog:
+        brand_key = _normalize_key_part(entry.brand)
+        if brand_key:
+            by_brand.setdefault(brand_key, []).append(entry)
+
+    enriched: list[RawOffer] = []
+    for offer in offers:
+        if offer.ean is not None and offer.image_url is not None:
+            enriched.append(offer)
+            continue
+
+        dedup_key = make_dedup_key(offer.name, offer.brand, offer.unit)
+        match = by_dedup_key.get(dedup_key)
+
+        if match is None and offer.brand:
+            brand_key = _normalize_key_part(offer.brand)
+            candidates = by_brand.get(brand_key, [])
+            if candidates:
+                offer_measure = _extract_measure(f"{offer.name} {offer.unit}")
+                offer_tokens = _significant_tokens(offer.name)
+                if offer_tokens:
+                    filtered = [
+                        cand
+                        for cand in candidates
+                        if (
+                            offer_measure is None
+                            or _extract_measure(cand.name) == offer_measure
+                        )
+                        and offer_tokens <= _significant_tokens(cand.name)
+                    ]
+                    if len(filtered) == 1:
+                        match = filtered[0]
+
+        if match is None:
+            enriched.append(offer)
+            continue
+
+        updates: dict[str, str] = {}
+        if offer.ean is None and match.ean:
+            updates["ean"] = match.ean
+        if offer.image_url is None and match.image_url:
+            updates["image_url"] = match.image_url
+        enriched.append(offer.model_copy(update=updates) if updates else offer)
+
+    return enriched
