@@ -14,7 +14,9 @@ import httpx
 
 from app.config import Settings, get_settings
 from app.processing.catalog_enrichment import (
+    _VARIANT_GUARD_TOKENS,
     CatalogMetadata,
+    _clean_match_tokens,
     _extract_measure,
     _significant_tokens,
     build_catalog_index,
@@ -186,11 +188,16 @@ def match_openfoodfacts_candidates(
     candidates: Sequence[dict[str, object]],
 ) -> LookupMatch:
     """Conservatively pick a single matching EAN/image from Open Food Facts results."""
+    if is_multi_variant_offer(product.name, product.unit, product.brand):
+        return LookupMatch(status="not_found")
+
     brand_tokens = _significant_tokens(product.brand or "")
     if not brand_tokens:
         return LookupMatch(status="not_found")
 
-    product_tokens = _significant_tokens(product.name)
+    product_tokens = _clean_match_tokens(product.name, product.brand)
+    target_guards = product_tokens & _VARIANT_GUARD_TOKENS
+    target_fps = {t for t in product_tokens if t.startswith("fps") and len(t) > 3}
     target_measure = normalize_measure_pair(product.base_unit, product.base_quantity)
     if target_measure is None:
         target_measure = extract_measure(product.name, product.unit)
@@ -204,8 +211,15 @@ def match_openfoodfacts_candidates(
 
         cand_brands = _extract_candidate_brands(cand.get("brands"))
         cand_name = str(cand.get("product_name") or "")
-        cand_tokens = _significant_tokens(cand_name) | cand_brands
+        cand_tokens = _clean_match_tokens(cand_name) | cand_brands
         if not (brand_tokens & cand_brands) and not (brand_tokens & cand_tokens):
+            continue
+
+        cand_guards = cand_tokens & _VARIANT_GUARD_TOKENS
+        if target_guards != cand_guards:
+            continue
+        cand_fps = {t for t in cand_tokens if t.startswith("fps") and len(t) > 3}
+        if target_fps and cand_fps and target_fps != cand_fps:
             continue
 
         cand_qty = str(cand.get("quantity") or "")
@@ -225,6 +239,8 @@ def match_openfoodfacts_candidates(
 
         union = len(product_tokens | cand_tokens)
         score = (len(product_tokens & cand_tokens) / union) if union else 0.0
+        if score < 0.45:
+            continue
 
         raw_img = cand.get("image_front_url") or cand.get("image_url")
         image_url = str(raw_img).strip() if isinstance(raw_img, str) and raw_img.strip() else None
