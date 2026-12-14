@@ -431,3 +431,49 @@ preenchendo marca/categoria quando possível.
 | 6 — Validação final | Baixo | Confiança para merge |
 
 Ordem recomendada: 0 -> 1 -> 2 -> 3 -> 4 -> (5 opcional) -> 6.
+
+---
+
+## 8. Resultados medidos (2026-12-14)
+
+Execuções reais via `uv run python -m app.cli collect jauserve --json`:
+
+| Cenário | Tempo total | Ofertas | Status |
+| --- | ---: | ---: | --- |
+| Linha de base (antes das fases 1–2) | ~381 s | 603 + 603 | `success` |
+| Após fases 1–2, `sz=16` | 376,64 s | 599 + 600 | `partial` |
+| Após fases 1–3 + `sz=200` | 87,73 s | 603 + 603 | `success` |
+
+### 8.1 Churn de paginação com `sz=16`
+
+Com 39 páginas por CEP, o site repetia alguns produtos entre páginas vizinhas:
+os 603 tiles servidos continham apenas 599/600 `pid` únicos, então a região era
+corretamente marcada como incompleta e nenhuma oferta era desativada. A coleta
+passava a terminar sempre `partial`, o que na prática desligava a desativação.
+
+Uma sondagem com Playwright (fora dos testes) mostrou:
+
+- requisições repetidas para a mesma página devolvem o mesmo conjunto de `pid`;
+- `sz=64`, `sz=100` e `sz=200` devolvem os 603 produtos únicos, sem duplicatas;
+- `sz=200` resolve a vitrine em 4 requisições, com o mesmo conjunto da primeira
+  página de `sz=16`.
+
+O `data-url` de “carregar mais” gerado pelo Demandware volta com `sz=16`, mesmo
+quando a página atual foi pedida com `sz=200`. O coletor agora força o
+`jauserve_page_size` configurado em toda URL de continuação e, quando o
+`data-url` repete o offset já visitado, avança o `start` manualmente.
+
+### 8.2 Dois CEPs
+
+Comparação no banco, após coleta completa: `13560-190` e `13560-462` têm o mesmo
+conjunto de 602 produtos ativos, com preços atuais e anteriores idênticos.
+Decisão: **manter as duas coletas**. Com `sz=200` a segunda região custa ~42 s e
+preserva a possibilidade de preço/sortimento divergirem por loja; nenhuma região
+foi removida.
+
+### 8.3 Item aberto
+
+Os `pid` `7894650008546` e `7894650012550` (mesmo produto, preços 18,99 e 19,69)
+colapsam no mesmo `dedup_key`, então 603 ofertas viram 602 produtos ativos e o
+preço da última oferta processada prevalece. É um comportamento da identidade de
+produto (fora do escopo deste plano) e deve ser tratado separadamente.
