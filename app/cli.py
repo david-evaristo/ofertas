@@ -27,6 +27,7 @@ from app.services.catalog_migration import (
 from app.services.catalog_stats import catalog_counts
 from app.services.enrichment import enrich_active_products, revalidate_enriched_products
 from app.services.ingestion import run_collection
+from app.services.jauserve_catalog_sync import sync_jauserve_catalog
 from app.services.pdf_image_backfill import backfill_pdf_images
 from app.services.savegnago_catalog_sync import sync_savegnago_catalog
 from app.services.standardization import standardize_active_products
@@ -274,10 +275,15 @@ def _import_reference(args: argparse.Namespace, settings: Settings) -> int:
 
 
 def _sync_catalog(args: argparse.Namespace, settings: Settings) -> int:
-    """Synchronize `catalog_reference` from official sitemaps and backfill products."""
+    """Synchronize `catalog_reference` from official site metadata and backfill products."""
     slug = str(args.slug).strip().lower()
+    if slug == "jauserve":
+        return _sync_jauserve_catalog(args, settings)
     if slug != "savegnago":
-        print(f"Unsupported catalog sync supermarket: {slug} (supported: savegnago)")
+        print(
+            f"Unsupported catalog sync supermarket: {slug} "
+            "(supported: savegnago, jauserve)"
+        )
         return 1
 
     with get_connection(settings.database_path) as conn:
@@ -300,6 +306,33 @@ def _sync_catalog(args: argparse.Namespace, settings: Settings) -> int:
         f"already_known={report.already_in_reference}, fetched={report.pdp_fetched}, "
         f"failed={report.pdp_failed}, reference_upserted={report.reference_upserted}, "
         f"products_updated={report.products_updated}"
+    )
+    return 0
+
+
+def _sync_jauserve_catalog(args: argparse.Namespace, settings: Settings) -> int:
+    """Synchronize Jau Serve product metadata from product detail pages."""
+    with get_connection(settings.database_path) as conn:
+        init_db(conn)
+        report = asyncio.run(
+            sync_jauserve_catalog(
+                conn,
+                settings,
+                limit=getattr(args, "limit", None),
+                dry_run=bool(getattr(args, "dry_run", False)),
+            )
+        )
+
+    mode = "DRY RUN" if report.dry_run else "PERSISTED"
+    print(
+        f"Catalog sync [{mode}] (jauserve): checked={report.products_checked}, "
+        f"already_known={report.already_in_reference}, queued={report.queued}, "
+        f"fetched={report.pdp_fetched}, failed={report.pdp_failed}, "
+        f"rejected={report.pdp_rejected}, robots_skipped={report.robots_skipped}, "
+        f"reference_upserted={report.reference_upserted}, "
+        f"products_updated={report.products_updated}, brand={report.brand_added}, "
+        f"ean={report.ean_added}, image={report.image_added}, "
+        f"category={report.category_added}"
     )
     return 0
 
@@ -473,11 +506,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     sync_catalog_parser = subparsers.add_parser(
         "sync-catalog",
-        help="Sync product metadata from official sitemaps into catalog_reference.",
+        help="Sync product metadata from official site catalog into catalog_reference.",
     )
     sync_catalog_parser.add_argument(
         "slug",
-        help="Supermarket slug to synchronize (currently: savegnago).",
+        help="Supermarket slug to synchronize (savegnago, jauserve).",
     )
     sync_catalog_parser.add_argument(
         "--limit",
@@ -488,7 +521,7 @@ def build_parser() -> argparse.ArgumentParser:
     sync_catalog_parser.add_argument(
         "--refresh-sitemap",
         action="store_true",
-        help="Ignore cached sitemap URLs and fetch them again.",
+        help="Ignore cached sitemap URLs and fetch them again (Savegnago only).",
     )
     sync_catalog_parser.add_argument(
         "--dry-run",

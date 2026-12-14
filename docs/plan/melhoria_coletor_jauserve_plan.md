@@ -495,3 +495,71 @@ image_url_added=17`, e o `status` permaneceu `success`. O
 produtos pendentes, todos sem marca suficiente para match; o
 `backfill-pdf-images --supermarket jauserve --dry-run` não encontrou novas
 imagens porque o catálogo online já cobriu os casos restantes.
+
+---
+
+## 9. Fase 5 — Catálogo via PDP (implementada em 2026-12-14)
+
+### 9.1 Arquivos
+
+- `app/processing/jauserve_pdp.py`: parser puro da PDP
+  (`parse_jauserve_pdp_html`), com deduplicação do breadcrumb desktop/mobile e
+  validação de GTIN via `normalize_ean`.
+- `app/services/catalog_reference.py`: helpers compartilhados
+  (`upsert_reference_entry`, `apply_pdp_to_product`) extraídos do sync do
+  Savegnago e parametrizados por `supermarket_slug`/`source`.
+- `app/services/jauserve_catalog_sync.py`: `sync_jauserve_catalog`, com
+  `robots.txt`, lotes, concorrência limitada, delays, `dry_run`, `should_stop`
+  e telemetria.
+- `sync-catalog jauserve [--limit N] [--dry-run]` no CLI e no botão
+  `Sinc. Catálogo` da TUI (inclusive no pipeline).
+
+### 9.2 Seletores confirmados
+
+| Dado | Seletor |
+| --- | --- |
+| Container | `#pdpMain[data-pid]` |
+| Nome | `h1.product-name` |
+| Marca | `.product-infos a[href*="brand="]` |
+| EAN | `span.product-id` (`EAN: ...`) |
+| Categoria | `.product-breadcrumb .breadcrumb-item a` |
+| Imagem | `.primary-images img.slide-img[src]` |
+
+Cada PDP tem ~428 KB e responde em 0,3–0,7 s. O `robots.txt` continua 404
+(acesso liberado). O breadcrumb aparece duplicado (desktop + mobile) e é
+deduplicado pelo parser.
+
+### 9.3 Decisões
+
+1. A categoria folha do breadcrumb substitui a categoria genérica
+   `Promocoes e Ofertas` e também é aplicada quando o produto não tem
+   categoria. `JAUSERVE_PDP_APPLY_CATEGORY=false` desliga.
+2. `JAUSERVE_PDP_MAX_FETCHES=200` por execução (~86 MB, ~75 s), com
+   `JAUSERVE_PDP_BATCH_SIZE=10`, `JAUSERVE_PDP_MAX_CONCURRENCY=3` e delays de
+   0,3–0,8 s.
+3. O EAN físico continua fora de escopo: o alvo do sync são os produtos
+   online ativos.
+
+### 9.4 Resultados medidos
+
+Quatro execuções reais de `sync-catalog jauserve`:
+
+| Execução | checked | já conhecidos | buscadas | falhas | rejeitadas | atualizadas |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `--limit 5` | 603 | 0 | 5 | 0 | 0 | 5 |
+| padrão (200) | 598 | 0 | 200 | 0 | 3 | 197 |
+| padrão (200) | 406 | 8 | 200 | 0 | 0 | 200 |
+| padrão (198) | 207 | 9 | 198 | 0 | 0 | 198 |
+
+Cobertura dos 603 produtos online ativos:
+
+| Métrica | Antes | Depois |
+| --- | ---: | ---: |
+| Sem marca | 603 | 3 |
+| Categoria genérica `Promocoes e Ofertas` | 603 | 3 |
+| Sem EAN | 8 | 8 |
+
+As 3 rejeições são ofertas multi-variante (`multi_variant_offer`): a validação
+as mantém fora para não aplicar metadado do anúncio errado. Como a URL fica
+registrada em `catalog_reference`, elas não voltam a consumir o limite de
+buscas; o mesmo vale para os produtos com PLU, cuja PDP não traz EAN.

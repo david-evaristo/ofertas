@@ -237,6 +237,8 @@ O script abre o navegador, pede para informar o CEP no site e salva o novo `stat
 | `uv run python -m app.cli collect jauserve` | Coleta as duas lojas de São Carlos, uma `scrape_run` por loja. |
 | `uv run python -m app.cli collect supertonin` | Coleta a loja de São Carlos do Super Tonin via API VipCommerce, um `scrape_run` por CD. |
 | `uv run python -m app.cli collect <slug> --json` | Igual ao `collect`, mas imprime uma única linha JSON no `stdout` e envia os logs para o `stderr`. |
+| `uv run python -m app.cli sync-catalog savegnago` | Sincroniza `catalog_reference` a partir dos sitemaps oficiais do Savegnago. |
+| `uv run python -m app.cli sync-catalog jauserve` | Preenche marca, EAN, imagem e categoria a partir das PDPs do Jaú Serve. |
 | `uv run python -m app.cli status` | Exibe totais do catálogo e as últimas execuções. |
 
 Os logs saem no `stdout` com timestamp. Ajuste no `.env`:
