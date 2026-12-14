@@ -15,7 +15,7 @@ import httpx
 from app.collectors.base import MISSING_ROBOTS_STATUSES, RobotsPolicy, unrestricted_robots
 from app.config import Settings
 from app.persistence.repositories import CategoryRepository
-from app.processing.categories import category_from_paths
+from app.processing.categories import PLACEHOLDER_CATEGORY_SLUGS, category_from_paths
 from app.processing.jauserve_pdp import parse_jauserve_pdp_html
 from app.processing.savegnago_sitemap import PdpMetadata, validate_pdp_against_product
 from app.services.catalog_reference import apply_pdp_to_product, upsert_reference_entry
@@ -24,9 +24,6 @@ logger = logging.getLogger(__name__)
 
 ProgressCallback = Callable[[int, int, str], None]
 LogCallback = Callable[[str], None]
-
-GENERIC_CATEGORY_SLUGS = frozenset({"promocoes-e-ofertas"})
-"""Category slugs that carry no product information and may be replaced."""
 
 
 def _emit_log(message: str, on_log: LogCallback | None) -> None:
@@ -84,12 +81,12 @@ def _category_to_apply(
 
     The storefront only exposes a generic promotion category, so the PDP
     breadcrumb is applied only when the product has no category or when its
-    category is one of `GENERIC_CATEGORY_SLUGS`.
+    category is one of `PLACEHOLDER_CATEGORY_SLUGS`.
     """
     if meta.category_path is None:
         return None
     name, slug = category_from_paths([meta.category_path])
-    if slug in GENERIC_CATEGORY_SLUGS:
+    if slug in PLACEHOLDER_CATEGORY_SLUGS:
         return None
     current_id = row["category_id"]
     if current_id is None:
@@ -98,7 +95,7 @@ def _category_to_apply(
         "SELECT slug FROM categories WHERE id = ?",
         (current_id,),
     ).fetchone()
-    if current is None or str(current["slug"]) not in GENERIC_CATEGORY_SLUGS:
+    if current is None or str(current["slug"]) not in PLACEHOLDER_CATEGORY_SLUGS:
         return None
     return (name, slug)
 
