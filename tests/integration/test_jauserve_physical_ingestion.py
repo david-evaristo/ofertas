@@ -22,6 +22,7 @@ from app.persistence.repositories import (
     StoreRepository,
     SupermarketRepository,
 )
+from app.processing.normalizer import make_dedup_key
 from app.processing.pdf_slicer import PdfBand
 from app.services.ingestion import ingest_raw_offers, run_collection
 
@@ -241,6 +242,119 @@ async def test_jauserve_physical_end_to_end_caching_and_channel_isolation(
     assert report2.status == "success"
     assert report2.items_found == 2
     assert extractor2.calls == 0
+
+
+class EnrichingVisionExtractor(CountingVisionExtractor):
+    """Return a flyer item whose name matches an online catalog product."""
+
+    async def extract_band(
+        self,
+        band: PdfBand,
+        *,
+        campaign_title: str | None = None,
+    ) -> FlyerBandExtraction:
+        """Return one physical item with the same name but a different unit."""
+        self.calls += 1
+        if band.band_index == 0:
+            return FlyerBandExtraction(
+                pdf_valid_from="2026-12-11",
+                pdf_valid_until="2099-12-31",
+                items=[
+                    FlyerItemExtraction(
+                        name="Arroz 7 Povos Tipo 1 5kg",
+                        brand="7 Povos",
+                        unit="pacote",
+                        category="Mercearia",
+                        regular_price=18.90,
+                    )
+                ],
+            )
+        return FlyerBandExtraction(items=[])
+
+
+async def test_jauserve_physical_enriches_offers_from_online_catalog(
+    conn: sqlite3.Connection, tmp_path: Path
+) -> None:
+    """Fill missing physical EAN/image from the online catalog and report gains."""
+    pdf_bytes = _make_pdf_bytes()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if url.endswith("/robots.txt"):
+            return httpx.Response(200, text="User-agent: *\nAllow: /\n")
+        if url == LISTING_URL:
+            return httpx.Response(200, text=LISTING_HTML)
+        if url == PDF_URL:
+            return httpx.Response(200, content=pdf_bytes)
+        return httpx.Response(404)
+
+    settings = Settings(
+        _env_file=None,  # type: ignore[call-arg]
+        flyer_storage_dir=tmp_path / "flyers",
+        flyer_dpi=72,
+        flyer_bands_per_page=2,
+    )
+
+    sup_id = SupermarketRepository(conn).upsert(
+        "jauserve", "Jau Serve", "https://www.jauserve.com.br", "Sao Carlos"
+    )
+    online_store_id = StoreRepository(conn).upsert(
+        sup_id, "13560-190", "Jau Serve (13560-190)", "Sao Carlos"
+    )
+    from app.persistence.repositories import ScrapeRunRepository
+
+    online_run = ScrapeRunRepository(conn).start(sup_id, online_store_id)
+    ingest_raw_offers(
+        conn,
+        [
+            RawOffer(
+                supermarket_slug="jauserve",
+                store_region_key="13560-190",
+                external_id="online-rice",
+                ean="7891000315507",
+                name="Arroz 7 Povos Tipo 1 5kg",
+                brand="7 Povos",
+                unit="un",
+                image_url="https://cdn.example.com/arroz-7-povos.jpg",
+                raw_current_price="19.90",
+                source_url="https://www.jauserve.com.br/7891000315507.html",
+            )
+        ],
+        supermarket_slug="jauserve",
+        store_region_key="13560-190",
+        supermarket_id=sup_id,
+        store_id=online_store_id,
+        run_id=online_run,
+    )
+    conn.commit()
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        collector = JauServeFlyerCollector(
+            settings,
+            http_client=http_client,
+            vision_extractor=EnrichingVisionExtractor(),
+        )
+        report = await run_collection(
+            conn,
+            "jauserve-physical",
+            settings=settings,
+            collector=collector,
+        )
+
+    assert report.status == "success"
+    assert report.telemetry is not None
+    assert report.telemetry.enriched_offers == 1
+    assert report.telemetry.enriched_ean == 1
+    assert report.telemetry.enriched_image_url == 1
+
+    physical_key = make_dedup_key("Arroz 7 Povos Tipo 1 5kg", "7 Povos", "pacote")
+    row = conn.execute(
+        "SELECT ean, image_url FROM products WHERE dedup_key = ?",
+        (physical_key,),
+    ).fetchone()
+    assert row is not None
+    assert row["ean"] == "7891000315507"
+    assert row["image_url"] == "https://cdn.example.com/arroz-7-povos.jpg"
 
 
 async def test_jauserve_physical_respects_robots_txt(tmp_path: Path) -> None:

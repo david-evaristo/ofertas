@@ -481,7 +481,10 @@ async def run_collection(
                             supermarket_id=supermarket_id,
                             store_id=store_id,
                             run_id=run_id,
-                            complete=collector.complete,
+                            complete=(
+                                collector.complete
+                                and region_key not in collector.incomplete_regions
+                            ),
                             default_channel=default_channel,
                             store_id_by_region=physical_store_map,
                         )

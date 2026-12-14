@@ -55,6 +55,9 @@ class Settings(BaseSettings):
     jauserve_base_url: str = "https://www.jauserve.com.br"
     jauserve_store_postcodes: str = "13560-190,13560-462"
     jauserve_max_pages: int = Field(default=200, ge=1, le=500)
+    jauserve_page_size: int = Field(default=200, ge=1, le=200)
+    jauserve_response_timeout_ms: int = Field(default=8_000, ge=1_000)
+    jauserve_block_assets: bool = True
     jauserve_flyers_url: str = (
         "https://jauservesupermercados.com.br/tabloides/cidades/sao-carlos/"
     )

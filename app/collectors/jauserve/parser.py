@@ -5,12 +5,12 @@ from typing import Any
 from urllib.parse import urljoin
 
 from app.domain.schemas import RawOffer
+from app.processing.normalizer import normalize_ean
 from app.processing.prices import parse_price
 
 DEFAULT_SUPERMARKET_SLUG = "jauserve"
 DEFAULT_BASE_URL = "https://www.jauserve.com.br"
 DEFAULT_CATEGORY_PATH = "Promocoes e Ofertas"
-VALID_GTIN_LENGTHS = frozenset({8, 12, 13, 14})
 
 Tile = Mapping[str, Any]
 
@@ -54,10 +54,8 @@ def _absolute_url(value: str | None, base_url: str) -> str | None:
 
 
 def _ean_from_pid(pid: str | None) -> str | None:
-    """Return the pid as an EAN candidate when it is an 8, 12, 13, or 14-digit code."""
-    if pid is not None and len(pid) in VALID_GTIN_LENGTHS and pid.isdigit():
-        return pid
-    return None
+    """Return a normalized GTIN when the pid is a valid barcode."""
+    return normalize_ean(pid)
 
 
 def _has_discount(current_price: object, previous_price: object) -> bool:
