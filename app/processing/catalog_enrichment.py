@@ -14,7 +14,21 @@ from app.processing.measures import (
     extract_measure,
     normalize_measure_pair,
 )
-from app.processing.normalizer import _normalize_key_part, make_dedup_key, normalize_ean
+from app.processing.normalizer import _normalize_key_part, make_dedup_key
+
+
+def _sanitize_stored_ean(value: str | None) -> str | None:
+    """Drop all-zero and restricted internal/variable-weight codes from stored EANs."""
+    if not value:
+        return None
+    digits = "".join(ch for ch in value if ch.isdigit())
+    if not digits or set(digits) == {"0"}:
+        return None
+    if len(digits) == 13 and digits.startswith("2"):
+        return None
+    if len(digits) == 8 and digits.startswith(("00", "02", "2")):
+        return None
+    return digits
 
 _MEASURE_RE = re.compile(
     r"(?<![0-9.,])(\d+(?:[.,]\d+)?)\s*(kg|gg?|mg|ml|l|un|unid|rolos?)\b",
@@ -563,11 +577,6 @@ def resolve_catalog_match(
         extra_guards = bool(item.guard_tokens - target_guards)
 
         if target_tokens <= item.tokens:
-            union = len(target_tokens | item.tokens)
-            jaccard = (len(target_tokens) / union) if union else 0.0
-            min_jaccard = 0.30 if len(target_tokens) == 1 else 0.45
-            if jaccard < min_jaccard:
-                continue
             score = 1.0
         else:
             intersection = len(target_tokens & item.tokens)
@@ -733,7 +742,7 @@ def load_online_catalog_metadata(
             name=str(row["name"]),
             brand=row["brand"],
             dedup_key=str(row["dedup_key"]),
-            ean=normalize_ean(row["ean"]),
+            ean=_sanitize_stored_ean(row["ean"]),
             image_url=row["image_url"],
             supermarket_id=int(row["supermarket_id"]),
             supermarket_slug=str(row["supermarket_slug"]),
@@ -781,7 +790,7 @@ def load_online_catalog_metadata(
                     name=str(row["name"]),
                     brand=row["brand"],
                     dedup_key=str(row["dedup_key"]),
-                    ean=normalize_ean(row["ean"]),
+                    ean=_sanitize_stored_ean(row["ean"]),
                     image_url=row["image_url"],
                     supermarket_slug=str(row["supermarket_slug"]),
                     base_unit=row["base_unit"],
@@ -888,7 +897,7 @@ def enrich_missing_eans_in_db(
                 name=str(row["name"]),
                 brand=row["brand"],
                 dedup_key=str(row["dedup_key"]),
-                ean=normalize_ean(row["ean"]),
+                ean=_sanitize_stored_ean(row["ean"]),
                 image_url=row["image_url"],
                 supermarket_id=int(row["supermarket_id"]),
                 supermarket_slug=str(row["supermarket_slug"]),
