@@ -258,13 +258,16 @@ async def test_load_robots_rejects_server_errors() -> None:
 async def test_select_store_validates_payload() -> None:
     """Accept a successful store selection and reject an unsuccessful one."""
     collector = JauServeCollector()
+    policy = RobotsPolicy("", collector.user_agent)
     success = FakeContext(FakeResponse(json_data={"data": "success"}))
-    await collector._select_store(success, "13560-190")  # type: ignore[arg-type]
+    await collector._select_store(  # type: ignore[arg-type]
+        success, "13560-190", policy
+    )
     assert success.request.url.endswith("postcode=13560-190")
 
     failure = FakeContext(FakeResponse(json_data={"data": "error"}))
     with pytest.raises(RegionNotConfiguredError):
-        await collector._select_store(failure, "13560-190")  # type: ignore[arg-type]
+        await collector._select_store(failure, "13560-190", policy)  # type: ignore[arg-type]
 
 
 def test_settings_split_store_postcodes() -> None:

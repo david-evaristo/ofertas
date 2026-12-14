@@ -32,6 +32,7 @@ class JauServeCollector(SupermarketCollector):
     CATEGORY_ID: ClassVar[str] = "Rotina"
     PAGE_SIZE: ClassVar[int] = 16
     MAX_PAGES: ClassVar[int] = 200
+    RETRY_DELAYS_SECONDS: ClassVar[tuple[float, ...]] = (3.0, 8.0)
 
     EXTRACT_SCRIPT: ClassVar[str] = """
     () => {
@@ -122,21 +123,41 @@ class JauServeCollector(SupermarketCollector):
                 )
                 policy = await self._load_robots(context)
                 page = await context.new_page()
-                collected: dict[str, RawOffer] = {}
-                for postcode in postcodes:
-                    offers = await self._collect_store(page, policy, postcode)
-                    for offer in offers:
-                        key = f"{postcode}|{offer.external_id or offer.name}"
-                        collected.setdefault(key, offer)
-                logger.info(
-                    "Collection finished for %s: postcodes=%s offers=%d",
-                    self.slug,
-                    ",".join(postcodes),
-                    len(collected),
-                )
-                return list(collected.values())
+                return await self._collect_regions(page, policy)
             finally:
                 await browser.close()
+
+    async def _collect_regions(self, page: Page, policy: RobotsPolicy) -> list[RawOffer]:
+        """Collect every configured region, isolating failures per postcode."""
+        postcodes = self.settings.jauserve_postcodes
+        collected: dict[str, RawOffer] = {}
+        completed_regions = 0
+        for postcode in postcodes:
+            try:
+                offers = await self._collect_store(page, policy, postcode)
+            except Exception as exc:  # noqa: BLE001 - isolate regional failures
+                self._mark_region_incomplete(postcode)
+                if completed_regions == 0:
+                    raise
+                logger.warning(
+                    "Collection for postcode %s failed; continuing with the "
+                    "remaining regions: %s",
+                    postcode,
+                    exc,
+                )
+                continue
+            completed_regions += 1
+            for offer in offers:
+                key = f"{postcode}|{offer.external_id or offer.name}"
+                collected.setdefault(key, offer)
+        logger.info(
+            "Collection finished for %s: postcodes=%s offers=%d incomplete_regions=%s",
+            self.slug,
+            ",".join(postcodes),
+            len(collected),
+            ",".join(sorted(self.incomplete_regions)) or "none",
+        )
+        return list(collected.values())
 
     async def _load_robots(self, context: BrowserContext) -> RobotsPolicy:
         """Fetch and parse `robots.txt`, allowing access when it is absent."""
@@ -160,20 +181,62 @@ class JauServeCollector(SupermarketCollector):
         logger.info("robots.txt loaded; offer pages will be validated before navigation")
         return policy
 
-    async def _select_store(self, context: BrowserContext, postcode: str) -> None:
+    def _mark_region_incomplete(self, postcode: str) -> None:
+        """Record that a region could not be collected completely."""
+        self.incomplete_regions.add(postcode)
+
+    async def _select_store(
+        self, context: BrowserContext, postcode: str, policy: RobotsPolicy
+    ) -> None:
         """Select a pickup store so the site returns its assortment and prices."""
         url = self.store_selection_url(postcode)
         self.ensure_same_site(url)
-        try:
-            response = await context.request.get(
-                url, timeout=self.settings.scraper_timeout_ms
-            )
-        except Exception as exc:  # noqa: BLE001 - surface any transport failure uniformly
-            raise CollectorError(f"Could not select store for {postcode!r}") from exc
+        policy.ensure_allowed(url)
+        total_attempts = len(self.RETRY_DELAYS_SECONDS) + 1
+        response = None
 
-        if not response.ok:
+        for attempt in range(1, total_attempts + 1):
+            try:
+                response = await context.request.get(
+                    url, timeout=self.settings.scraper_timeout_ms
+                )
+            except Exception as exc:  # noqa: BLE001 - retried below, re-raised last
+                if attempt >= total_attempts:
+                    raise CollectorError(
+                        f"Could not select store for {postcode!r}"
+                    ) from exc
+                delay = self.RETRY_DELAYS_SECONDS[attempt - 1]
+                logger.warning(
+                    "Store selection for %s failed (attempt %d/%d): %s; "
+                    "retrying in %.1fs",
+                    postcode,
+                    attempt,
+                    total_attempts,
+                    exc,
+                    delay,
+                )
+                await asyncio.sleep(delay)
+                continue
+
+            if response.status >= 500 and attempt < total_attempts:
+                delay = self.RETRY_DELAYS_SECONDS[attempt - 1]
+                logger.warning(
+                    "Store selection for %s returned HTTP %d (attempt %d/%d); "
+                    "retrying in %.1fs",
+                    postcode,
+                    response.status,
+                    attempt,
+                    total_attempts,
+                    delay,
+                )
+                await asyncio.sleep(delay)
+                continue
+            break
+
+        if response is None or not response.ok:
+            status = "unknown" if response is None else response.status
             raise RegionNotConfiguredError(
-                f"Store selection failed for {postcode!r}: HTTP {response.status}"
+                f"Store selection failed for {postcode!r}: HTTP {status}"
             )
 
         try:
@@ -194,7 +257,7 @@ class JauServeCollector(SupermarketCollector):
         self, page: Page, policy: RobotsPolicy, postcode: str
     ) -> list[RawOffer]:
         """Collect every page of the promotion category for one store region."""
-        await self._select_store(page.context, postcode)
+        await self._select_store(page.context, postcode, policy)
 
         collected: dict[str, RawOffer] = {}
         url = self.category_url()
@@ -204,6 +267,8 @@ class JauServeCollector(SupermarketCollector):
         started = asyncio.get_running_loop().time()
         pages_visited = 0
         tiles_raw = 0
+        duplicate_pages = 0
+        expected_total: int | None = None
         stop_reason = "unknown"
 
         for page_number in range(1, max_pages + 1):
@@ -224,18 +289,26 @@ class JauServeCollector(SupermarketCollector):
                 url,
             )
             try:
-                await page.goto(
-                    url,
-                    wait_until="domcontentloaded",
-                    timeout=self.settings.scraper_timeout_ms,
+                await self._goto_with_retry(page, url)
+            except Exception as exc:  # noqa: BLE001 - isolate failures per page
+                if page_number == 1:
+                    raise CollectorError(f"Failed to load {url!r}: {exc}") from exc
+                stop_reason = "page_error"
+                logger.warning(
+                    "Failed to load page %d for postcode %s; stopping this region: %s",
+                    page_number,
+                    postcode,
+                    exc,
                 )
-            except Exception as exc:  # noqa: BLE001 - report the failing page uniformly
-                raise CollectorError(f"Failed to load {url!r}: {exc}") from exc
+                break
             pages_visited += 1
 
             data = await self._extract_page(page)
             tiles = data.get("tiles") or []
             total = data.get("total")
+            if isinstance(total, int):
+                expected_total = total
+
             offers_before = len(collected)
             tiles_raw += len(tiles)
             for tile in tiles:
@@ -252,6 +325,8 @@ class JauServeCollector(SupermarketCollector):
                 key = offer.external_id or offer.name
                 collected.setdefault(key, offer)
             new_items = len(collected) - offers_before
+            if tiles and new_items == 0:
+                duplicate_pages += 1
 
             logger.info(
                 "Page %d/%d for postcode %s: tiles_raw=%d tiles_unique=%d "
@@ -291,18 +366,80 @@ class JauServeCollector(SupermarketCollector):
         else:
             stop_reason = "max_pages"
 
+        region_complete = self._region_is_complete(
+            stop_reason=stop_reason,
+            expected_total=expected_total,
+            collected=len(collected),
+        )
+        if not region_complete:
+            self._mark_region_incomplete(postcode)
+            logger.warning(
+                "Jau Serve postcode %s is incomplete: stop_reason=%s collected=%d "
+                "expected=%s",
+                postcode,
+                stop_reason,
+                len(collected),
+                "unknown" if expected_total is None else expected_total,
+            )
+
         logger.info(
             "Finished Jau Serve postcode %s: offers=%d pages_visited=%d "
-            "tiles_raw=%d tiles_unique=%d stop_reason=%s elapsed=%.2fs",
+            "tiles_raw=%d tiles_unique=%d duplicate_pages=%d stop_reason=%s "
+            "complete=%s elapsed=%.2fs",
             postcode,
             len(collected),
             pages_visited,
             tiles_raw,
             len(seen_pids),
+            duplicate_pages,
             stop_reason,
+            region_complete,
             asyncio.get_running_loop().time() - started,
         )
         return list(collected.values())
+
+    def _region_is_complete(
+        self,
+        *,
+        stop_reason: str,
+        expected_total: int | None,
+        collected: int,
+    ) -> bool:
+        """Return whether a region finished with a trustworthy result."""
+        if expected_total is not None:
+            return collected >= expected_total
+        if stop_reason in {"empty_page", "page_error", "repeated_url", "max_pages"}:
+            return False
+        return True
+
+    async def _goto_with_retry(self, page: Page, url: str) -> None:
+        """Navigate to `url`, retrying transient failures with backoff."""
+        total_attempts = len(self.RETRY_DELAYS_SECONDS) + 1
+        for attempt in range(1, total_attempts + 1):
+            try:
+                response = await page.goto(
+                    url,
+                    wait_until="domcontentloaded",
+                    timeout=self.settings.scraper_timeout_ms,
+                )
+                if response is not None and response.status >= 400:
+                    raise CollectorError(
+                        f"Failed to load {url!r}: HTTP {response.status}"
+                    )
+                return
+            except Exception as exc:  # noqa: BLE001 - retried below, re-raised last
+                if attempt >= total_attempts:
+                    raise
+                delay = self.RETRY_DELAYS_SECONDS[attempt - 1]
+                logger.warning(
+                    "Failed to load %s (attempt %d/%d): %s; retrying in %.1fs",
+                    url,
+                    attempt,
+                    total_attempts,
+                    exc,
+                    delay,
+                )
+                await asyncio.sleep(delay)
 
     async def _extract_page(self, page: Page) -> dict[str, Any]:
         """Extract tiles, the results total, and the load-more URL from the page."""

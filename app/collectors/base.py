@@ -62,6 +62,7 @@ class SupermarketCollector(ABC):
         """Store the settings used for the collection run."""
         self.settings = settings or get_settings()
         self.complete = True
+        self.incomplete_regions: set[str] = set()
         self.extractions: list[RawExtraction] = []
         self.telemetry: CollectionTelemetry | None = None
 
