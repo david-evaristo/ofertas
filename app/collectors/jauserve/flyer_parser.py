@@ -17,6 +17,8 @@ from app.processing.pdf_slicer import cleanup_expired_flyers, save_flyer_pdf
 
 __all__ = [
     "FlyerListingItem",
+    "JAUSERVE_EXTRACTION_PROMPT",
+    "JAUSERVE_PROMPT_VERSION",
     "cleanup_expired_flyers",
     "extract_valid_until_from_text",
     "filter_enabled_campaigns",
@@ -42,6 +44,32 @@ _SHORT_DATE_RE = re.compile(
     r"(?:ate|até|valido ate|válido até|a)\s+(\d{1,2})/(\d{1,2})\b",
     re.IGNORECASE,
 )
+
+JAUSERVE_PROMPT_VERSION = "jauserve-v1"
+JAUSERVE_EXTRACTION_PROMPT = """
+You are extracting structured retail offers from a Brazilian Jau Serve supermarket flyer image band.
+Extract every product offer whose name and price are legible in this band.
+Rules:
+1. `regular_price` must be the price available to all customers (non-club price).
+2. If there is a conditional loyalty/card price (e.g. "Clube Plus", "Jau Serve Plus", "JS Card"),
+   put that lower price in `club_price` and set `club_type` to "jauserve_plus" or "js_card".
+   If an offer is exclusively for club members with no non-club price, set `requires_membership`
+   to true and put the price in `club_price` (leave `regular_price` null).
+3. Extract `previous_price` only if an explicit "de R$ X por R$ Y" price is shown.
+4. Extract `limit_per_customer` (e.g. "3 unidades por cliente") if stated.
+5. Extract store restrictions: if a badge or note says "somente lojas ..." put 2-digit store
+   numbers in `only_stores` and set `store_scope` to "specific"; if it says "exceto lojas ..."
+   put 2-digit numbers in `exclude_stores` and set `store_scope` to "specific"; otherwise set
+   `store_scope` to "all" (or "unknown" if a restriction is illegible).
+6. Extract `pdf_valid_from` and `pdf_valid_until` in ISO YYYY-MM-DD format if visible.
+7. Brand: fill `brand` whenever a brand is legible on the package label, logo, or title.
+   Do not repeat the brand inside `name` when it is already placed in `brand`.
+8. Product photo box (`image_bbox`): return `[x0, y0, x1, y1]` normalized to 0-1000 integers
+   relative to the received band image, tightly framing ONLY the product photo itself.
+   Exclude price tags, discount badges, borders, and promotional text.
+   Return null if there is no isolated product photo.
+9. Provide a realistic `confidence` score between 0.0 and 1.0.
+""".strip()
 
 
 @dataclass(frozen=True)

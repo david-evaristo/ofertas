@@ -114,6 +114,8 @@ def _collect(
                 "physical_brand_coverage": telemetry.physical_brand_coverage,
                 "image_source_online": telemetry.image_source_online,
                 "image_source_crop": telemetry.image_source_crop,
+                "bbox_present": telemetry.bbox_present,
+                "bbox_rejected": telemetry.bbox_rejected,
             }
         print(json.dumps(payload, default=str))
     else:

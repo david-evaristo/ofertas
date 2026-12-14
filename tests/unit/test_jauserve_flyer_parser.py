@@ -291,3 +291,48 @@ def test_populate_physical_coverage_telemetry_counts_sources() -> None:
     assert telemetry.image_source_online == 1
     assert telemetry.image_source_crop == 1
 
+
+def test_flyer_item_extraction_validates_image_bbox_and_tracks_rejections() -> None:
+    """Validate 0-1000 bounds and 2%-90% area without failing the band."""
+    from app.processing.flyer_extractor import count_bbox_telemetry
+
+    valid = FlyerItemExtraction(
+        name="Arroz 5kg",
+        regular_price=19.90,
+        image_bbox=[100, 100, 400, 500],
+    )
+    assert valid.image_bbox == [100, 100, 400, 500]
+
+    # Out-of-order, out-of-range, too small (<2%), too large (>90%), wrong length.
+    out_of_order = FlyerItemExtraction(name="Item 1", image_bbox=[400, 100, 100, 500])
+    out_of_range = FlyerItemExtraction(name="Item 2", image_bbox=[-10, 100, 400, 500])
+    too_small = FlyerItemExtraction(name="Item 3", image_bbox=[10, 10, 50, 50])
+    too_large = FlyerItemExtraction(name="Item 4", image_bbox=[0, 0, 960, 960])
+    wrong_len = FlyerItemExtraction(name="Item 5", image_bbox=[10, 20, 30])
+    missing = FlyerItemExtraction(name="Item 6")
+
+    for invalid in (out_of_order, out_of_range, too_small, too_large, wrong_len, missing):
+        assert invalid.image_bbox is None
+
+    band = PdfBand(page_number=1, band_index=0, image_bytes=b"", width=100, height=100)
+    extraction = FlyerBandExtraction(
+        items=[valid, out_of_order, out_of_range, too_small, too_large, wrong_len, missing]
+    )
+    present, rejected = count_bbox_telemetry([(band, extraction)])
+    assert present == 1
+    assert rejected == 5
+
+
+def test_jauserve_collector_configures_jauserve_v1_prompt() -> None:
+    """Pass `jauserve-v1` prompt version and custom prompt to `GeminiFlyerExtractor`."""
+    from app.collectors.jauserve.flyer_collector import JauServeFlyerCollector
+    from app.collectors.jauserve.flyer_parser import JAUSERVE_PROMPT_VERSION
+    from app.config import Settings
+
+    collector = JauServeFlyerCollector(settings=Settings(flyer_llm_api_key="fake-key"))
+    extractor = collector._get_vision_extractor()
+    assert extractor.prompt_version == JAUSERVE_PROMPT_VERSION
+    assert extractor.prompt_version == "jauserve-v1"
+    assert "image_bbox" in extractor._prompt  # type: ignore[attr-defined]
+    assert "brand" in extractor._prompt.lower()  # type: ignore[attr-defined]
+

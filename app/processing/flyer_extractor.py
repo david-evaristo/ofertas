@@ -108,6 +108,8 @@ class CollectionTelemetry:
     physical_brand_coverage: float = 0.0
     image_source_online: int = 0
     image_source_crop: int = 0
+    bbox_present: int = 0
+    bbox_rejected: int = 0
 
 
 def _format_size_mb(size_bytes: int) -> str:
@@ -891,3 +893,18 @@ def populate_physical_coverage_telemetry(
     telemetry.physical_brand_coverage = round(brand_count / total, 4)
     telemetry.image_source_online = online_count
     telemetry.image_source_crop = crop_count
+
+
+def count_bbox_telemetry(
+    band_results: Sequence[tuple[PdfBand, FlyerBandExtraction]],
+) -> tuple[int, int]:
+    """Return `(bbox_present, bbox_rejected)` across extracted flyer bands."""
+    present = 0
+    rejected = 0
+    for _band, extraction in band_results:
+        for item in extraction.items:
+            if item.image_bbox is not None:
+                present += 1
+            elif getattr(item, "_bbox_rejected", False):
+                rejected += 1
+    return present, rejected

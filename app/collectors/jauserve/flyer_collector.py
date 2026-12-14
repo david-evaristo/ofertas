@@ -15,6 +15,8 @@ from app.collectors.base import (
     unrestricted_robots,
 )
 from app.collectors.jauserve.flyer_parser import (
+    JAUSERVE_EXTRACTION_PROMPT,
+    JAUSERVE_PROMPT_VERSION,
     cleanup_expired_flyers,
     filter_enabled_campaigns,
     merged_items_to_raw_offers,
@@ -38,6 +40,7 @@ from app.processing.flyer_extractor import (
     GeminiFlyerExtractor,
     build_campaign_summary,
     compute_enrichment_counts,
+    count_bbox_telemetry,
     extract_flyer_bands_with_cache,
     log_campaign_pdf_ready,
     log_campaign_start,
@@ -107,6 +110,8 @@ class JauServeFlyerCollector(SupermarketCollector):
             timeout_seconds=self.settings.flyer_llm_timeout_seconds,
             max_retries=self.settings.flyer_llm_max_retries,
             thinking_level=self.settings.flyer_llm_thinking_level,
+            prompt_version=JAUSERVE_PROMPT_VERSION,
+            prompt=JAUSERVE_EXTRACTION_PROMPT,
         )
 
     async def _load_robots(self, client: httpx.AsyncClient) -> RobotsPolicy:
@@ -272,6 +277,9 @@ class JauServeFlyerCollector(SupermarketCollector):
                     on_band_persisted=self._conn.commit if self._conn is not None else None,
                     on_summary=band_summaries.append,
                 )
+                bbox_present, bbox_rejected = count_bbox_telemetry(band_results)
+                telemetry.bbox_present += bbox_present
+                telemetry.bbox_rejected += bbox_rejected
                 merged = merge_band_extractions(
                     band_results,
                     html_valid_until=item.html_valid_until,

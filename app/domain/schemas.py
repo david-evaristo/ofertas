@@ -4,7 +4,15 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Literal, TypeVar
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    PrivateAttr,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
 
 T = TypeVar("T")
 
@@ -393,6 +401,36 @@ class FlyerItemExtraction(BaseModel):
     store_scope: StoreScope = "all"
     confidence: float = Field(default=1.0, ge=0.0, le=1.0)
     notes: str | None = None
+    image_bbox: list[int] | None = None
+    _bbox_rejected: bool = PrivateAttr(default=False)
+
+    @field_validator("image_bbox", mode="before")
+    @classmethod
+    def _validate_image_bbox(cls, value: object) -> list[int] | None:
+        """Accept only valid 0-1000 bounding boxes covering 2%-90% of the band."""
+        if value is None:
+            return None
+        if not isinstance(value, list | tuple) or len(value) != 4:
+            return None
+        if any(isinstance(coord, bool) or not isinstance(coord, int) for coord in value):
+            return None
+        x0, y0, x1, y1 = value
+        if not (0 <= x0 < x1 <= 1000 and 0 <= y0 < y1 <= 1000):
+            return None
+        area = (x1 - x0) * (y1 - y0)
+        if area < 20_000 or area > 900_000:
+            return None
+        return [x0, y0, x1, y1]
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def _track_rejected_bbox(cls, data: object, handler: object) -> "FlyerItemExtraction":
+        """Record when a non-null `image_bbox` was rejected by field validation."""
+        raw_bbox = data.get("image_bbox") if isinstance(data, dict) else None
+        instance: FlyerItemExtraction = handler(data)  # type: ignore[operator]
+        if raw_bbox is not None and instance.image_bbox is None:
+            instance._bbox_rejected = True
+        return instance
 
 
 class FlyerBandExtraction(BaseModel):
