@@ -264,6 +264,7 @@ def validate_pdp_against_product(
     product_base_unit: BaseUnit | None,
     product_base_quantity: Decimal | None,
     pdp: PdpMetadata,
+    supermarket_slug: str = "savegnago",
 ) -> PdpValidationResult:
     """Validate fetched PDP metadata against a local product before applying it."""
     if is_multi_variant_offer(product_name, product_unit, product_brand):
@@ -272,7 +273,9 @@ def validate_pdp_against_product(
     if pdp.ean is not None and normalize_ean(pdp.ean) is None:
         return PdpValidationResult(is_valid=False, reason="invalid_ean")
 
-    target_brand_tokens = extract_brand_tokens(product_brand, supermarket_slug="savegnago")
+    target_brand_tokens = extract_brand_tokens(
+        product_brand, supermarket_slug=supermarket_slug
+    )
     pdp_tokens = _clean_match_tokens(pdp.name, pdp.brand)
     if target_brand_tokens and not target_brand_tokens.issubset(pdp_tokens):
         return PdpValidationResult(
