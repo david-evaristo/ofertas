@@ -456,6 +456,7 @@ Todas as variáveis são carregadas do `.env` via `pydantic-settings`. Use [`.en
 | `SAVEGNAGO_VISIT_SHOWCASE` | `false` | Visita `/promocoes` para descobrir clusters antes das listagens fixas. |
 | `JAUSERVE_BASE_URL` | `https://www.jauserve.com.br` | Site alvo. |
 | `JAUSERVE_STORE_POSTCODES` | `13560-190,13560-462` | CEPs das lojas monitoradas (separados por vírgula). |
+| `JAUSERVE_PAGE_SIZE` | `200` | Produtos por fragmento da vitrine; páginas menores multiplicam fronteiras onde a ordenação do site pode mudar. |
 | `SUPERTONIN_BASE_URL` | `https://www.supertonin.com.br` | Site alvo. |
 | `SUPERTONIN_OFFERS_PATH` | `/ofertas` | Página usada para capturar a sessão autenticada. |
 | `SUPERTONIN_API_BASE_URL` | `https://services.vipcommerce.com.br` | Host da API VipCommerce. |

@@ -207,14 +207,40 @@ def test_collector_builds_store_and_category_urls() -> None:
     )
     assert collector.category_url(0) == (
         "https://www.jauserve.com.br/on/demandware.store/Sites-JauServe-Site/"
-        "pt_BR/Search-Show?cgid=Rotina&start=0&sz=16"
+        "pt_BR/Search-Show?cgid=Rotina&start=0&sz=200"
     )
     assert "start=16" in collector.category_url(16)
     assert collector.fragment_url(0) == (
         "https://www.jauserve.com.br/on/demandware.store/Sites-JauServe-Site/"
-        "pt_BR/Search-UpdateGrid?cgid=Rotina&pmin=0%2C01&start=0&sz=16"
+        "pt_BR/Search-UpdateGrid?cgid=Rotina&pmin=0%2C01&start=0&sz=200"
     )
     assert "start=32" in collector.fragment_url(32)
+
+
+def test_collector_uses_configured_page_size() -> None:
+    """Honor the configured grid page size in every generated URL."""
+    collector = JauServeCollector(Settings(jauserve_page_size=100))
+
+    assert "sz=100" in collector.category_url(0)
+    assert "sz=100" in collector.fragment_url(0)
+    advanced = collector._advance_url(
+        "https://www.jauserve.com.br/on/demandware.store/Sites-JauServe-Site/"
+        "pt_BR/Search-UpdateGrid?cgid=Rotina&start=100&sz=100"
+    )
+    assert "start=200" in advanced
+
+
+def test_collector_forces_page_size_on_load_more_urls() -> None:
+    """Override the site's default page size when following load-more URLs."""
+    collector = JauServeCollector(Settings(_env_file=None))  # type: ignore[call-arg]
+
+    normalized = collector._normalize_page_size(
+        "https://www.jauserve.com.br/on/demandware.store/Sites-JauServe-Site/"
+        "pt_BR/Search-UpdateGrid?cgid=Rotina&start=200&sz=16"
+    )
+
+    assert "start=200" in normalized
+    assert "sz=200" in normalized
 
 
 def test_collector_resolves_and_validates_next_url() -> None:

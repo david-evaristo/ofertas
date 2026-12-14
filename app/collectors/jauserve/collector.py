@@ -36,7 +36,6 @@ class JauServeCollector(SupermarketCollector):
 
     SITE_PATH_PREFIX: ClassVar[str] = "/on/demandware.store/Sites-JauServe-Site/pt_BR"
     CATEGORY_ID: ClassVar[str] = "Rotina"
-    PAGE_SIZE: ClassVar[int] = 16
     MAX_PAGES: ClassVar[int] = 200
     RETRY_DELAYS_SECONDS: ClassVar[tuple[float, ...]] = (3.0, 8.0)
 
@@ -98,6 +97,11 @@ class JauServeCollector(SupermarketCollector):
         """Return the configured Jaú Serve site root."""
         return self.settings.jauserve_base_url.rstrip("/")
 
+    @property
+    def page_size(self) -> int:
+        """Return how many products every grid fragment should request."""
+        return self.settings.jauserve_page_size
+
     def store_selection_url(self, postcode: str) -> str:
         """Build the endpoint URL that selects a pickup store by postcode."""
         query = urlencode({"postcode": postcode})
@@ -106,7 +110,7 @@ class JauServeCollector(SupermarketCollector):
     def category_url(self, start: int = 0) -> str:
         """Build the promotion category URL for a given page offset."""
         query = urlencode(
-            {"cgid": self.CATEGORY_ID, "start": start, "sz": self.PAGE_SIZE}
+            {"cgid": self.CATEGORY_ID, "start": start, "sz": self.page_size}
         )
         return f"{self.base_url}{self.SITE_PATH_PREFIX}/Search-Show?{query}"
 
@@ -117,7 +121,7 @@ class JauServeCollector(SupermarketCollector):
                 "cgid": self.CATEGORY_ID,
                 "pmin": "0,01",
                 "start": start,
-                "sz": self.PAGE_SIZE,
+                "sz": self.page_size,
             }
         )
         return f"{self.base_url}{self.SITE_PATH_PREFIX}/Search-UpdateGrid?{query}"
@@ -396,12 +400,24 @@ class JauServeCollector(SupermarketCollector):
                 break
 
             next_url = data.get("next_url")
+            candidate = None
             if isinstance(next_url, str) and next_url:
-                resolved = self._resolve_next_url(next_url, url)
+                candidate = self._normalize_page_size(
+                    self._resolve_next_url(next_url, url)
+                )
+            if candidate is not None and candidate not in visited:
+                resolved = candidate
             elif isinstance(total, int) and len(collected) < total:
+                if candidate is not None:
+                    logger.warning(
+                        "Load-more URL for postcode %s repeats %s; advancing the "
+                        "offset manually",
+                        postcode,
+                        candidate,
+                    )
                 resolved = self._advance_url(url)
             else:
-                stop_reason = "no_next_url"
+                stop_reason = "no_next_url" if candidate is None else "repeated_url"
                 break
 
             if resolved in visited:
@@ -537,7 +553,22 @@ class JauServeCollector(SupermarketCollector):
             start = int(query.get("start", ["0"])[0])
         except ValueError:
             start = 0
-        query["start"] = [str(start + self.PAGE_SIZE)]
+        try:
+            step = int(query.get("sz", [str(self.page_size)])[0])
+        except ValueError:
+            step = self.page_size
+        query["start"] = [str(start + step)]
+        return urlunparse(parsed._replace(query=urlencode(query, doseq=True)))
+
+    def _normalize_page_size(self, url: str) -> str:
+        """Force the configured grid page size on a load-more URL.
+
+        Demandware's own `data-url` keeps the theme default (`sz=16`), so
+        following it verbatim would silently shrink every page after the first.
+        """
+        parsed = urlparse(url)
+        query = parse_qs(parsed.query, keep_blank_values=True)
+        query["sz"] = [str(self.page_size)]
         return urlunparse(parsed._replace(query=urlencode(query, doseq=True)))
 
     async def _delay(self) -> None:

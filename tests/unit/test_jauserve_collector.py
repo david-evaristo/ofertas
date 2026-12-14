@@ -219,6 +219,8 @@ async def test_pagination_collects_all_pages(
     assert [offer.external_id for offer in offers] == ["1", "2", "3", "4"]
     assert collector.incomplete_regions == set()
     assert collector.complete is True
+    assert len(page.goto_urls) == 2
+    assert "sz=200" in page.goto_urls[1]
     assert "Search-UpdateGrid" in page.goto_urls[0]
 
 
@@ -363,6 +365,27 @@ async def test_viewed_total_divergence_is_logged(
 
     messages = [record.getMessage() for record in caplog.records]
     assert any("viewed 2 products but parsed 1" in message for message in messages)
+
+
+async def test_repeated_load_more_url_advances_manually(
+    settings: Settings, policy: RobotsPolicy
+) -> None:
+    """Advance the offset when the site keeps returning the same load-more URL."""
+    page = FakePage(
+        [
+            payload([tile("1", "A"), tile("2", "B")], total=5, next_start=200),
+            payload([tile("3", "C"), tile("4", "D")], total=5, next_start=200),
+            payload([tile("5", "E")], total=5),
+        ]
+    )
+    collector = build_collector(settings)
+
+    offers = await collector._collect_store(page, policy, POSTCODE_A)
+
+    assert [offer.external_id for offer in offers] == ["1", "2", "3", "4", "5"]
+    assert collector.incomplete_regions == set()
+    assert collector.complete is True
+    assert any("start=400" in url for url in page.goto_urls)
 
 
 async def test_max_pages_marks_region_incomplete(
