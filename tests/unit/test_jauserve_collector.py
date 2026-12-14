@@ -1,5 +1,6 @@
 """Unit tests for Jaú Serve pagination resilience and partial collection."""
 
+import logging
 from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
@@ -184,11 +185,13 @@ def payload(
     tiles: list[dict[str, Any]],
     *,
     total: int | None = None,
+    viewed: int | None = None,
     next_start: int | None = None,
 ) -> dict[str, Any]:
     """Build an extraction payload with an optional next-page URL."""
     return {
         "tiles": tiles,
+        "viewed": viewed,
         "total": total,
         "next_url": NEXT_TEMPLATE.format(start=next_start) if next_start is not None else None,
     }
@@ -339,6 +342,27 @@ async def test_timeout_is_retried(
     assert [offer.external_id for offer in offers] == ["1"]
     assert collector.incomplete_regions == set()
     assert page.attempt_by_page[(POSTCODE_A, 1)] == 2
+
+
+async def test_viewed_total_divergence_is_logged(
+    settings: Settings,
+    policy: RobotsPolicy,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Warn when the site reports more viewed products than were parsed."""
+    page = FakePage(
+        [
+            payload([tile("1", "A")], total=3, viewed=2, next_start=16),
+            payload([], total=3, viewed=2),
+        ]
+    )
+    collector = build_collector(settings)
+
+    with caplog.at_level(logging.WARNING, logger="app.collectors.jauserve.collector"):
+        await collector._collect_store(page, policy, POSTCODE_A)
+
+    messages = [record.getMessage() for record in caplog.records]
+    assert any("viewed 2 products but parsed 1" in message for message in messages)
 
 
 async def test_max_pages_marks_region_incomplete(

@@ -78,6 +78,7 @@ class JauServeCollector(SupermarketCollector):
       });
 
       const bodyText = document.body ? (document.body.innerText || '') : '';
+      const viewedMatch = bodyText.match(/(\\d+)\\s+de\\s+(\\d+)\\s+produtos/i);
       const totalMatch = bodyText.match(/de\\s+(\\d+)\\s+produtos/i);
       const loadMore = Array.from(document.querySelectorAll('[data-url]'))
         .map((el) => el.getAttribute('data-url'))
@@ -85,6 +86,7 @@ class JauServeCollector(SupermarketCollector):
 
       return {
         tiles: tiles,
+        viewed: viewedMatch ? parseInt(viewedMatch[1], 10) : null,
         total: totalMatch ? parseInt(totalMatch[1], 10) : null,
         next_url: loadMore,
       };
@@ -296,6 +298,7 @@ class JauServeCollector(SupermarketCollector):
         tiles_raw = 0
         duplicate_pages = 0
         expected_total: int | None = None
+        viewed_count: int | None = None
         stop_reason = "unknown"
         first_page_fallback_used = False
 
@@ -335,8 +338,11 @@ class JauServeCollector(SupermarketCollector):
             data = await self._extract_page(page)
             tiles = data.get("tiles") or []
             total = data.get("total")
+            viewed = data.get("viewed")
             if isinstance(total, int):
                 expected_total = total
+            if isinstance(viewed, int):
+                viewed_count = viewed
 
             offers_before = len(collected)
             tiles_raw += len(tiles)
@@ -359,7 +365,7 @@ class JauServeCollector(SupermarketCollector):
 
             logger.info(
                 "Page %d/%d for postcode %s: tiles_raw=%d tiles_unique=%d "
-                "new=%d total_offers=%d expected=%s (%.2fs)",
+                "new=%d total_offers=%d viewed=%s expected=%s (%.2fs)",
                 page_number,
                 max_pages,
                 postcode,
@@ -367,6 +373,7 @@ class JauServeCollector(SupermarketCollector):
                 len(seen_pids),
                 new_items,
                 len(collected),
+                "unknown" if viewed_count is None else viewed_count,
                 "unknown" if total is None else total,
                 asyncio.get_running_loop().time() - page_started,
             )
@@ -420,11 +427,22 @@ class JauServeCollector(SupermarketCollector):
                 len(collected),
                 "unknown" if expected_total is None else expected_total,
             )
+        if (
+            expected_total is not None
+            and viewed_count is not None
+            and viewed_count > len(collected)
+        ):
+            logger.warning(
+                "Jau Serve postcode %s viewed %d products but parsed %d",
+                postcode,
+                viewed_count,
+                len(collected),
+            )
 
         logger.info(
             "Finished Jau Serve postcode %s: offers=%d pages_visited=%d "
             "tiles_raw=%d tiles_unique=%d duplicate_pages=%d stop_reason=%s "
-            "complete=%s elapsed=%.2fs",
+            "viewed=%s expected=%s complete=%s elapsed=%.2fs",
             postcode,
             len(collected),
             pages_visited,
@@ -432,6 +450,8 @@ class JauServeCollector(SupermarketCollector):
             len(seen_pids),
             duplicate_pages,
             stop_reason,
+            "unknown" if viewed_count is None else viewed_count,
+            "unknown" if expected_total is None else expected_total,
             region_complete,
             asyncio.get_running_loop().time() - started,
         )
