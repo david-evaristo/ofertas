@@ -237,6 +237,8 @@ O script abre o navegador, pede para informar o CEP no site e salva o novo `stat
 | `uv run python -m app.cli collect jauserve` | Coleta as duas lojas de São Carlos, uma `scrape_run` por loja. |
 | `uv run python -m app.cli collect supertonin` | Coleta a loja de São Carlos do Super Tonin via API VipCommerce, um `scrape_run` por CD. |
 | `uv run python -m app.cli collect <slug> --json` | Igual ao `collect`, mas imprime uma única linha JSON no `stdout` e envia os logs para o `stderr`. |
+| `uv run python -m app.cli sync-catalog savegnago` | Sincroniza `catalog_reference` a partir dos sitemaps oficiais do Savegnago. |
+| `uv run python -m app.cli sync-catalog jauserve` | Preenche marca, EAN, imagem e categoria a partir das PDPs do Jaú Serve. |
 | `uv run python -m app.cli status` | Exibe totais do catálogo e as últimas execuções. |
 
 Os logs saem no `stdout` com timestamp. Ajuste no `.env`:
@@ -457,6 +459,12 @@ Todas as variáveis são carregadas do `.env` via `pydantic-settings`. Use [`.en
 | `JAUSERVE_BASE_URL` | `https://www.jauserve.com.br` | Site alvo. |
 | `JAUSERVE_STORE_POSTCODES` | `13560-190,13560-462` | CEPs das lojas monitoradas (separados por vírgula). |
 | `JAUSERVE_PAGE_SIZE` | `200` | Produtos por fragmento da vitrine; páginas menores multiplicam fronteiras onde a ordenação do site pode mudar. |
+| `JAUSERVE_PDP_MAX_FETCHES` | `200` | Páginas de produto visitadas por execução do `sync-catalog`. |
+| `JAUSERVE_PDP_BATCH_SIZE` | `10` | Páginas de produto processadas por lote antes do commit. |
+| `JAUSERVE_PDP_MAX_CONCURRENCY` | `3` | Páginas de produto baixadas em paralelo. |
+| `JAUSERVE_PDP_MIN_DELAY_SECONDS` | `0.3` | Delay mínimo entre requisições de PDP. |
+| `JAUSERVE_PDP_MAX_DELAY_SECONDS` | `0.8` | Delay máximo entre requisições de PDP. |
+| `JAUSERVE_PDP_APPLY_CATEGORY` | `true` | Substitui a categoria genérica de promoções pela categoria folha do breadcrumb. |
 | `SUPERTONIN_BASE_URL` | `https://www.supertonin.com.br` | Site alvo. |
 | `SUPERTONIN_OFFERS_PATH` | `/ofertas` | Página usada para capturar a sessão autenticada. |
 | `SUPERTONIN_API_BASE_URL` | `https://services.vipcommerce.com.br` | Host da API VipCommerce. |
