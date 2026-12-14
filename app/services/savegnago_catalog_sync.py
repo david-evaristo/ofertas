@@ -17,8 +17,6 @@ import httpx
 
 from app.collectors.base import RobotsPolicy
 from app.config import Settings
-from app.processing.measures import extract_measure
-from app.processing.normalizer import make_dedup_key
 from app.processing.savegnago_sitemap import (
     PdpMetadata,
     build_sitemap_index,
@@ -29,6 +27,7 @@ from app.processing.savegnago_sitemap import (
     validate_pdp_against_product,
 )
 from app.services.catalog_migration import backfill_products_from_reference
+from app.services.catalog_reference import apply_pdp_to_product, upsert_reference_entry
 
 logger = logging.getLogger(__name__)
 
@@ -175,126 +174,6 @@ async def _load_or_fetch_sitemap_urls(
     return all_pdp_urls
 
 
-def _upsert_reference_entry(conn: sqlite3.Connection, meta: PdpMetadata) -> None:
-    """Insert or update one `catalog_reference` row from PDP metadata."""
-    dedup_key = make_dedup_key(meta.name, meta.brand, meta.unit)
-    measure = extract_measure(meta.name, meta.unit)
-    base_unit = measure.base_unit if measure is not None else None
-    base_quantity = float(measure.base_quantity) if measure is not None else None
-
-    conn.execute(
-        """
-        INSERT INTO catalog_reference (
-            supermarket_slug,
-            external_id,
-            ean,
-            name,
-            brand,
-            unit,
-            base_unit,
-            base_quantity,
-            image_url,
-            product_url,
-            category_path,
-            dedup_key,
-            source,
-            updated_at
-        ) VALUES (
-            'savegnago', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'sitemap_pdp',
-            strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
-        )
-        ON CONFLICT(supermarket_slug, dedup_key) DO UPDATE SET
-            external_id = COALESCE(excluded.external_id, catalog_reference.external_id),
-            ean = COALESCE(excluded.ean, catalog_reference.ean),
-            brand = COALESCE(excluded.brand, catalog_reference.brand),
-            base_unit = COALESCE(excluded.base_unit, catalog_reference.base_unit),
-            base_quantity = COALESCE(excluded.base_quantity, catalog_reference.base_quantity),
-            image_url = COALESCE(excluded.image_url, catalog_reference.image_url),
-            product_url = COALESCE(excluded.product_url, catalog_reference.product_url),
-            category_path = COALESCE(excluded.category_path, catalog_reference.category_path),
-            source = excluded.source,
-            updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
-        """,
-        (
-            meta.external_id,
-            meta.ean,
-            meta.name,
-            meta.brand,
-            meta.unit,
-            base_unit,
-            base_quantity,
-            meta.image_url,
-            meta.product_url,
-            meta.category_path,
-            dedup_key,
-        ),
-    )
-
-
-def _apply_pdp_to_product(
-    conn: sqlite3.Connection,
-    row: sqlite3.Row,
-    meta: PdpMetadata,
-) -> bool:
-    """Update missing metadata on a matched `products` row safely."""
-    product_id = int(row["id"])
-    supermarket_id = int(row["supermarket_id"])
-    new_ean = meta.ean if row["ean"] is None and meta.ean is not None else None
-    new_image = (
-        meta.image_url if row["image_url"] is None and meta.image_url is not None else None
-    )
-    new_sku = meta.sku_id if row["sku_id"] is None and meta.sku_id is not None else None
-    new_brand = meta.brand if row["brand"] is None and meta.brand is not None else None
-
-    new_external_id: str | None = None
-    if row["external_id"] is None and meta.external_id is not None:
-        conflict = conn.execute(
-            """
-            SELECT 1 FROM products
-            WHERE supermarket_id = ? AND external_id = ? AND id != ?
-            """,
-            (supermarket_id, meta.external_id, product_id),
-        ).fetchone()
-        if conflict is None:
-            new_external_id = meta.external_id
-
-    if not any((new_ean, new_image, new_sku, new_brand, new_external_id)):
-        return False
-
-    conn.execute(
-        """
-        UPDATE products
-        SET ean = COALESCE(ean, ?),
-            image_url = COALESCE(image_url, ?),
-            sku_id = COALESCE(sku_id, ?),
-            brand = COALESCE(brand, ?),
-            external_id = COALESCE(external_id, ?),
-            enrichment_status = CASE
-                WHEN COALESCE(ean, ?) IS NOT NULL THEN 'matched'
-                ELSE enrichment_status
-            END,
-            enriched_at = CASE
-                WHEN COALESCE(ean, ?) IS NOT NULL
-                    THEN strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
-                ELSE enriched_at
-            END,
-            updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
-        WHERE id = ?
-        """,
-        (
-            new_ean,
-            new_image,
-            new_sku,
-            new_brand,
-            new_external_id,
-            new_ean,
-            new_ean,
-            product_id,
-        ),
-    )
-    return True
-
-
 async def sync_savegnago_catalog(
     conn: sqlite3.Connection,
     settings: Settings,
@@ -321,7 +200,8 @@ async def sync_savegnago_catalog(
             p.ean,
             p.image_url,
             p.external_id,
-            p.sku_id
+            p.sku_id,
+            p.category_id
         FROM products p
         JOIN supermarkets s ON s.id = p.supermarket_id
         WHERE s.slug = 'savegnago'
@@ -501,7 +381,12 @@ async def sync_savegnago_catalog(
                     if item is None:
                         continue
                     item_index, row, meta = item
-                    _upsert_reference_entry(conn, meta)
+                    upsert_reference_entry(
+                        conn,
+                        meta,
+                        supermarket_slug="savegnago",
+                        source="sitemap_pdp",
+                    )
                     report.reference_upserted += 1
                     slug = meta.product_url.rstrip("/").removesuffix("/p").rsplit("/", 1)[-1]
                     validation = validate_pdp_against_product(
@@ -530,13 +415,13 @@ async def sync_savegnago_catalog(
                             on_log,
                         )
                         continue
-                    updated = _apply_pdp_to_product(conn, row, meta)
-                    if updated:
+                    application = apply_pdp_to_product(conn, row, meta)
+                    if application.updated:
                         report.products_updated += 1
                     _emit_log(
                         f"[{item_index}/{total}] {slug} -> "
                         f"ean={meta.ean or '-'}, image={'yes' if meta.image_url else 'no'}"
-                        f"{' (updated)' if updated else ''}",
+                        f"{' (updated)' if application.updated else ''}",
                         on_log,
                     )
                 conn.commit()
