@@ -183,6 +183,25 @@ _VARIANT_GUARD_TOKENS = frozenset(
     }
 )
 _PREFERRED_IMAGE_TOKENS = frozenset({"tradicional", "original", "classico", "classica"})
+_CURATED_KNOWN_BRANDS: tuple[str, ...] = (
+    "Danone",
+    "Molico",
+    "3 Coracoes",
+    "Moving",
+    "Verde Campo",
+)
+_EQUIVALENT_GUARD_GROUPS: tuple[tuple[frozenset[str], frozenset[str]], ...] = (
+    (frozenset({"zero", "alcool"}), frozenset({"zero"})),
+)
+
+
+def _canonicalize_guard_tokens(guard_tokens: set[str]) -> set[str]:
+    """Collapse explicitly equivalent variant guard combinations."""
+    normalized = set(guard_tokens)
+    for source_group, replacement_group in _EQUIVALENT_GUARD_GROUPS:
+        if source_group <= normalized:
+            normalized = (normalized - source_group) | replacement_group
+    return normalized
 
 
 @dataclass(frozen=True)
@@ -423,7 +442,7 @@ def build_catalog_index(catalog: Sequence[CatalogMetadata]) -> CatalogIndex:
             measure=measure,
             linear_dims=linear_dims,
             tokens=tokens,
-            guard_tokens=tokens & _VARIANT_GUARD_TOKENS,
+            guard_tokens=_canonicalize_guard_tokens(tokens & _VARIANT_GUARD_TOKENS),
         )
         entries.append(indexed)
         if norm_name:
@@ -562,7 +581,7 @@ def resolve_catalog_match(
     if len(target_tokens) < min_tokens:
         return None
 
-    target_guards = target_tokens & _VARIANT_GUARD_TOKENS
+    target_guards = _canonicalize_guard_tokens(target_tokens & _VARIANT_GUARD_TOKENS)
     scored_candidates: list[tuple[_IndexedCatalogEntry, float, bool, bool]] = []
     for item in index.entries:
         if not _measures_compatible(target_measure, item.measure):
@@ -833,6 +852,122 @@ def _find_unique_match(
         image_url=result.image_url,
         supermarket_slug=offer.supermarket_slug,
     )
+
+
+def recover_brand_from_known_brands(
+    name: str,
+    known_brands: Sequence[str],
+) -> str | None:
+    """Recover a brand from `name` only when a single known brand matches whole words."""
+    norm_name = _normalize_key_part(name)
+    if not norm_name:
+        return None
+    padded_name = f"-{norm_name}-"
+
+    matched_by_norm: dict[str, str] = {}
+    for raw_brand in known_brands:
+        cleaned = raw_brand.strip()
+        norm_brand = _normalize_key_part(cleaned)
+        if len(norm_brand) < 2:
+            continue
+        if f"-{norm_brand}-" in padded_name and norm_brand not in matched_by_norm:
+            matched_by_norm[norm_brand] = cleaned
+
+    if not matched_by_norm:
+        return None
+
+    ordered = sorted(matched_by_norm.keys(), key=len, reverse=True)
+    maximal: list[str] = []
+    for candidate in ordered:
+        if any(f"-{candidate}-" in f"-{longer}-" for longer in maximal):
+            continue
+        maximal.append(candidate)
+
+    if len(maximal) != 1:
+        return None
+    return matched_by_norm[maximal[0]]
+
+
+def load_known_brands(
+    conn: sqlite3.Connection,
+    supermarket_id: int | None = None,
+) -> list[str]:
+    """Load distinct known brands from catalog tables plus curated fallback brands."""
+    seen: dict[str, str] = {}
+
+    def _add(raw_brand: str | None) -> None:
+        if not raw_brand:
+            return
+        cleaned = raw_brand.strip()
+        norm = _normalize_key_part(cleaned)
+        if len(norm) >= 2 and norm not in seen:
+            seen[norm] = cleaned
+
+    if supermarket_id is not None:
+        product_rows = conn.execute(
+            """
+            SELECT DISTINCT p.brand
+            FROM products p
+            WHERE p.brand IS NOT NULL AND TRIM(p.brand) != ''
+              AND (
+                  p.supermarket_id = ?
+                  OR EXISTS (
+                      SELECT 1 FROM offers o
+                      WHERE o.product_id = p.id AND o.channel = 'online'
+                  )
+              )
+            """,
+            (supermarket_id,),
+        ).fetchall()
+    else:
+        product_rows = conn.execute(
+            """
+            SELECT DISTINCT brand
+            FROM products
+            WHERE brand IS NOT NULL AND TRIM(brand) != ''
+            """
+        ).fetchall()
+
+    for row in product_rows:
+        _add(row["brand"])
+
+    ref_rows = conn.execute(
+        """
+        SELECT DISTINCT brand
+        FROM catalog_reference
+        WHERE brand IS NOT NULL AND TRIM(brand) != ''
+        """
+    ).fetchall()
+    for row in ref_rows:
+        _add(row["brand"])
+
+    for curated in _CURATED_KNOWN_BRANDS:
+        _add(curated)
+
+    return list(seen.values())
+
+
+def recover_missing_brands(
+    offers: Sequence[RawOffer],
+    known_brands: Sequence[str],
+) -> tuple[list[RawOffer], int]:
+    """Fill missing `RawOffer.brand` deterministically without overwriting existing brands."""
+    if not known_brands:
+        return list(offers), 0
+
+    recovered_count = 0
+    updated_offers: list[RawOffer] = []
+    for offer in offers:
+        if offer.brand and offer.brand.strip():
+            updated_offers.append(offer)
+            continue
+        recovered = recover_brand_from_known_brands(offer.name, known_brands)
+        if recovered:
+            recovered_count += 1
+            updated_offers.append(offer.model_copy(update={"brand": recovered}))
+        else:
+            updated_offers.append(offer)
+    return updated_offers, recovered_count
 
 
 def enrich_offers_from_online_catalog(

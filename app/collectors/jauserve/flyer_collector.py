@@ -27,7 +27,9 @@ from app.domain.schemas import RawExtraction, RawOffer
 from app.persistence.repositories import ScrapeExtractionRepository
 from app.processing.catalog_enrichment import (
     enrich_offers_from_online_catalog,
+    load_known_brands,
     load_online_catalog_metadata,
+    recover_missing_brands,
 )
 from app.processing.flyer_extractor import (
     BandExtractionSummary,
@@ -306,6 +308,14 @@ class JauServeFlyerCollector(SupermarketCollector):
             if removed_pdfs:
                 logger.info("Removed %d expired flyer PDF(s) from cache", removed_pdfs)
             if self._conn is not None and self._supermarket_id is not None and all_offers:
+                known_brands = load_known_brands(self._conn, self._supermarket_id)
+                all_offers, brands_recovered = recover_missing_brands(all_offers, known_brands)
+                if brands_recovered:
+                    logger.info(
+                        "Recovered missing brand for %d/%d physical offer(s)",
+                        brands_recovered,
+                        len(all_offers),
+                    )
                 catalog = load_online_catalog_metadata(self._conn, self._supermarket_id)
                 enriched_offers = enrich_offers_from_online_catalog(all_offers, catalog)
                 matched, ean_added, image_added = compute_enrichment_counts(
