@@ -20,6 +20,7 @@ from app.collectors.registry import registered_slugs
 from app.config import Settings, get_settings
 from app.persistence.database import connect, get_connection, init_db
 from app.services.enrichment import enrich_active_products
+from app.services.jauserve_catalog_sync import sync_jauserve_catalog
 from app.services.savegnago_catalog_sync import (
     get_sitemap_cache_age_seconds,
     sync_savegnago_catalog,
@@ -37,6 +38,7 @@ from app.tui.widgets import CollectionLog, CollectionMenu, SummaryPanel
 
 ALL_SLUG = "__all__"
 MISSING_SLUG = "__missing__"
+CATALOG_SYNC_SLUGS: tuple[str, ...] = ("savegnago", "jauserve")
 
 
 def _physical_slugs() -> list[str]:
@@ -525,40 +527,33 @@ class OfertasTui(App[None]):
         state = "visíveis" if self._show_service_logs else "ocultos"
         self._append_markup(f"[#A6A38E]Logs de API/Front {state}[/]")
 
-    def action_sync_catalog(self) -> None:
-        """Synchronize `catalog_reference` from official Savegnago sitemaps."""
-        if self._collecting:
-            return
-        if not self.database_path.exists():
-            self._append_markup(
-                "[#FF9E9E]Banco não inicializado.[/] Pressione i ou rode a coleta primeiro."
-            )
-            return
-        supermarkets = self._selected_supermarkets()
-        if supermarkets is not None and "savegnago" not in supermarkets:
-            self._append_markup(
-                "[#F2C46B]Sinc. Catálogo via sitemap disponível apenas para Savegnago.[/]"
-            )
-            return
-        self._enter_busy_state("sincronizando catálogo savegnago…")
-        self._append_markup("[#9BE8B4]Sincronizando catálogo Savegnago via sitemap…[/]")
-        self._run_sync_catalog_worker()
+    def _catalog_sync_targets(
+        self, supermarkets: list[str] | None = None
+    ) -> list[str]:
+        """Return the supermarkets whose catalog can be synchronized."""
+        selected = supermarkets if supermarkets is not None else self._selected_supermarkets()
+        candidates = list(selected) if selected is not None else list(CATALOG_SYNC_SLUGS)
+        targets: list[str] = []
+        for slug in candidates:
+            base = slug.removesuffix("-physical")
+            if base in CATALOG_SYNC_SLUGS and base not in targets:
+                targets.append(base)
+        return targets
 
-    @work(thread=True, exclusive=True)
-    def _run_sync_catalog_worker(self) -> None:
-        """Execute `sync_savegnago_catalog` in a background thread and log results."""
-        try:
-            with get_connection(self.database_path) as conn:
-                init_db(conn)
+    def _sync_catalog_for(self, slug: str, progress_label: str) -> str:
+        """Synchronize one supermarket catalog and return a summary markup line."""
+        with get_connection(self.database_path) as conn:
+            init_db(conn)
+            if slug == "jauserve":
                 report = asyncio.run(
-                    sync_savegnago_catalog(
+                    sync_jauserve_catalog(
                         conn,
                         self._settings,
                         on_progress=lambda cur, tot, _msg: self.call_from_thread(
                             self._update_progress,
                             cur,
                             tot,
-                            f"sinc. catálogo ({cur}/{tot})…",
+                            f"{progress_label} ({cur}/{tot})…",
                         ),
                         on_log=lambda msg: self.call_from_thread(
                             self._append_markup, f"[#A6A38E]{escape(msg)}[/]"
@@ -566,24 +561,79 @@ class OfertasTui(App[None]):
                         should_stop=self._stop_event.is_set,
                     )
                 )
+                return (
+                    f"[#9BE8B4]Catálogo Jau Serve:[/] "
+                    f"buscados={report.pdp_fetched}, "
+                    f"rejeitados={report.pdp_rejected}, "
+                    f"atualizados={report.products_updated}, "
+                    f"marca={report.brand_added}, "
+                    f"ean={report.ean_added}, "
+                    f"categoria={report.category_added}"
+                )
+            report = asyncio.run(
+                sync_savegnago_catalog(
+                    conn,
+                    self._settings,
+                    on_progress=lambda cur, tot, _msg: self.call_from_thread(
+                        self._update_progress,
+                        cur,
+                        tot,
+                        f"{progress_label} ({cur}/{tot})…",
+                    ),
+                    on_log=lambda msg: self.call_from_thread(
+                        self._append_markup, f"[#A6A38E]{escape(msg)}[/]"
+                    ),
+                    should_stop=self._stop_event.is_set,
+                )
+            )
+            return (
+                f"[#9BE8B4]Catálogo Savegnago:[/] "
+                f"sitemap={report.sitemap_urls_loaded}, "
+                f"casados={report.sitemap_matched}, "
+                f"buscados={report.pdp_fetched}, "
+                f"referencia={report.reference_upserted}, "
+                f"atualizados={report.products_updated}"
+            )
+
+    def action_sync_catalog(self) -> None:
+        """Synchronize `catalog_reference` from the official supermarket sites."""
+        if self._collecting:
+            return
+        if not self.database_path.exists():
+            self._append_markup(
+                "[#FF9E9E]Banco não inicializado.[/] Pressione i ou rode a coleta primeiro."
+            )
+            return
+        targets = self._catalog_sync_targets()
+        if not targets:
+            self._append_markup(
+                "[#F2C46B]Sinc. Catálogo disponível apenas para Savegnago e Jau Serve.[/]"
+            )
+            return
+        label = ", ".join(targets)
+        self._enter_busy_state(f"sincronizando catálogo {label}…")
+        self._append_markup(
+            f"[#9BE8B4]Sincronizando catálogo do site ({escape(label)})…[/]"
+        )
+        self._run_sync_catalog_worker(targets)
+
+    @work(thread=True, exclusive=True)
+    def _run_sync_catalog_worker(self, targets: list[str]) -> None:
+        """Execute the catalog synchronization for every selected supermarket."""
+        try:
+            for slug in targets:
+                if self._stop_event.is_set():
+                    break
+                summary = self._sync_catalog_for(slug, progress_label="sinc. catálogo")
+                self.call_from_thread(self._append_markup, summary)
         except Exception as exc:  # noqa: BLE001
             self.call_from_thread(
                 self._append_markup,
                 f"[#FF9E9E]Erro ao sincronizar catálogo:[/] {escape(str(exc))}",
             )
+        finally:
             self.call_from_thread(self._finish_pipeline_worker)
-            return
 
-        summary = (
-            f"[#9BE8B4]Catálogo sincronizado:[/] "
-            f"sitemap={report.sitemap_urls_loaded}, "
-            f"casados={report.sitemap_matched}, "
-            f"buscados={report.pdp_fetched}, "
-            f"referencia={report.reference_upserted}, "
-            f"atualizados={report.products_updated}"
-        )
-        self.call_from_thread(self._append_markup, summary)
-        self.call_from_thread(self._finish_pipeline_worker)
 
     def action_enrich(self) -> None:
         """Enrich active products missing EAN or image_url for the selected supermarket."""
@@ -732,41 +782,24 @@ class OfertasTui(App[None]):
                 )
             self.call_from_thread(self._append_markup, self._result_markup(result))
 
-        if not self._stop_event.is_set() and (
-            supermarkets is None or "savegnago" in supermarkets
-        ):
-            self.call_from_thread(
-                self._append_markup, "[#9BE8B4]▶ Sincronizando catálogo Savegnago…[/]"
-            )
-            try:
-                with get_connection(self.database_path) as conn:
-                    init_db(conn)
-                    sync_report = asyncio.run(
-                        sync_savegnago_catalog(
-                            conn,
-                            self._settings,
-                            on_progress=lambda cur, tot, _msg: self.call_from_thread(
-                                self._update_progress,
-                                cur,
-                                tot,
-                                f"pipeline: catálogo ({cur}/{tot})…",
-                            ),
-                            on_log=lambda msg: self.call_from_thread(
-                                self._append_markup, f"[#A6A38E]{escape(msg)}[/]"
-                            ),
-                            should_stop=self._stop_event.is_set,
-                        )
+        if not self._stop_event.is_set():
+            for slug in self._catalog_sync_targets(supermarkets):
+                if self._stop_event.is_set():
+                    break
+                self.call_from_thread(
+                    self._append_markup,
+                    f"[#9BE8B4]▶ Sincronizando catálogo {escape(slug)}…[/]",
+                )
+                try:
+                    summary = self._sync_catalog_for(
+                        slug, progress_label="pipeline: catálogo"
                     )
-                self.call_from_thread(
-                    self._append_markup,
-                    f"[#9BE8B4]Catálogo:[/] casados={sync_report.sitemap_matched}, "
-                    f"atualizados={sync_report.products_updated}",
-                )
-            except Exception as exc:  # noqa: BLE001
-                self.call_from_thread(
-                    self._append_markup,
-                    f"[#FF9E9E]Erro no catálogo:[/] {escape(str(exc))}",
-                )
+                    self.call_from_thread(self._append_markup, summary)
+                except Exception as exc:  # noqa: BLE001
+                    self.call_from_thread(
+                        self._append_markup,
+                        f"[#FF9E9E]Erro no catálogo:[/] {escape(str(exc))}",
+                    )
 
         if not self._stop_event.is_set():
             self.call_from_thread(

@@ -63,6 +63,12 @@ class Settings(BaseSettings):
     )
     jauserve_sao_carlos_store_numbers: str = "06,07,09,10,13,18,22,32"
     jauserve_flyers_enabled_campaigns: str = ""
+    jauserve_pdp_max_fetches: int = Field(default=200, ge=1, le=2000)
+    jauserve_pdp_batch_size: int = Field(default=10, ge=1, le=50)
+    jauserve_pdp_max_concurrency: int = Field(default=3, ge=1, le=20)
+    jauserve_pdp_min_delay_seconds: float = Field(default=0.3, ge=0.0)
+    jauserve_pdp_max_delay_seconds: float = Field(default=0.8, ge=0.0)
+    jauserve_pdp_apply_category: bool = True
 
     flyer_storage_dir: Path = Path("data/flyers")
     flyer_media_dir: Path = Path("data/flyers/media")
