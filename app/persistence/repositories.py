@@ -29,6 +29,7 @@ from app.domain.schemas import (
     StoreOut,
     SupermarketOut,
 )
+from app.processing.categories import PLACEHOLDER_CATEGORY_SLUGS
 from app.processing.measures import compute_unit_price, extract_measure, normalize_measure_pair
 
 ComparisonSort = Literal["savings_pct_desc", "savings_desc", "min_price_asc"]
@@ -1644,10 +1645,18 @@ class ProductRepository:
 
         resolved_ean = offer.ean or product["ean"]
         resolved_image_url = offer.image_url or product["image_url"]
+        resolved_brand = offer.brand or product["brand"]
         resolved_base_unit = offer.base_unit or product["base_unit"]
         resolved_base_quantity = (
             base_quantity_val if base_quantity_val is not None else product["base_quantity"]
         )
+        resolved_category_id = category_id
+        if (
+            offer.category_slug in PLACEHOLDER_CATEGORY_SLUGS
+            and product["category_id"] is not None
+        ):
+            # A generic bucket must never erase a category resolved elsewhere.
+            resolved_category_id = product["category_id"]
 
         desired = (
             external_id,
@@ -1655,12 +1664,12 @@ class ProductRepository:
             resolved_ean,
             offer.name,
             offer.description,
-            offer.brand,
+            resolved_brand,
             offer.unit,
             resolved_base_unit,
             resolved_base_quantity,
             resolved_image_url,
-            category_id,
+            resolved_category_id,
         )
         current = (
             product["external_id"],

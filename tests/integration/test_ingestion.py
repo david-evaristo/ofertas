@@ -238,6 +238,44 @@ async def test_run_collection_is_idempotent(
     assert count(conn, "scrape_runs") == 2
 
 
+async def test_rerun_preserves_enriched_brand_and_category(
+    conn: sqlite3.Connection,
+    settings: Settings,
+) -> None:
+    """A later poorer offer must not erase brand or a specific category."""
+    rich = RawOffer(
+        supermarket_slug="savegnago",
+        store_region_key=REGION_KEY,
+        external_id="7891000100103",
+        name="Leite condensado 395g",
+        brand="Moca",
+        category_path=["Alimentos/Leite Condensado"],
+        raw_current_price="5.99",
+        source_url=SOURCE_URL,
+    )
+    poor = rich.model_copy(
+        update={
+            "brand": None,
+            "category_path": ["Promocoes e Ofertas"],
+        }
+    )
+
+    await run_stub_collection(conn, settings, [rich])
+    await run_stub_collection(conn, settings, [poor])
+
+    row = conn.execute(
+        """
+        SELECT p.brand, c.slug AS category_slug
+        FROM products p
+        LEFT JOIN categories c ON c.id = p.category_id
+        WHERE p.external_id = ?
+        """,
+        ("7891000100103",),
+    ).fetchone()
+    assert row["brand"] == "Moca"
+    assert row["category_slug"] == "leite-condensado"
+
+
 async def test_price_change_creates_new_offer_and_history(
     conn: sqlite3.Connection,
     settings: Settings,

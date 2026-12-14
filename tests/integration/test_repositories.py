@@ -274,6 +274,73 @@ def test_upsert_offer_updates_product_by_external_id(
     assert row["name"] == "Feijao carioca tipo 1 1kg"
 
 
+def test_upsert_offer_preserves_enriched_brand_and_category(
+    conn: sqlite3.Connection, supermarket_id: int, store_id: int
+) -> None:
+    """Keep brand and specific category when a poorer offer arrives later."""
+    products = ProductRepository(conn)
+    rich = products.upsert_offer(
+        make_offer(
+            brand="Moca",
+            category_name="Leite Condensado",
+            category_slug="leite-condensado",
+        )
+    )
+    poor = products.upsert_offer(
+        make_offer(
+            brand=None,
+            category_name="Promocoes e Ofertas",
+            category_slug="promocoes-e-ofertas",
+        )
+    )
+
+    assert poor.product_id == rich.product_id
+    row = conn.execute(
+        """
+        SELECT p.brand, c.slug AS category_slug
+        FROM products p
+        LEFT JOIN categories c ON c.id = p.category_id
+        WHERE p.id = ?
+        """,
+        (rich.product_id,),
+    ).fetchone()
+    assert row["brand"] == "Moca"
+    assert row["category_slug"] == "leite-condensado"
+
+
+def test_upsert_offer_replaces_placeholder_category_with_specific_one(
+    conn: sqlite3.Connection, supermarket_id: int, store_id: int
+) -> None:
+    """Let a specific category replace the generic promotion bucket."""
+    products = ProductRepository(conn)
+    products.upsert_offer(
+        make_offer(
+            brand=None,
+            category_name="Promocoes e Ofertas",
+            category_slug="promocoes-e-ofertas",
+        )
+    )
+    specific = products.upsert_offer(
+        make_offer(
+            brand="Moca",
+            category_name="Leite Condensado",
+            category_slug="leite-condensado",
+        )
+    )
+
+    row = conn.execute(
+        """
+        SELECT p.brand, c.slug AS category_slug
+        FROM products p
+        LEFT JOIN categories c ON c.id = p.category_id
+        WHERE p.id = ?
+        """,
+        (specific.product_id,),
+    ).fetchone()
+    assert row["brand"] == "Moca"
+    assert row["category_slug"] == "leite-condensado"
+
+
 def test_upsert_offer_requires_existing_supermarket_and_store(
     conn: sqlite3.Connection, supermarket_id: int, store_id: int
 ) -> None:
