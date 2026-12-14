@@ -3,6 +3,7 @@
 import hashlib
 import logging
 import sqlite3
+from pathlib import Path
 from time import monotonic
 from urllib.parse import urlparse
 
@@ -19,7 +20,7 @@ from app.collectors.jauserve.flyer_parser import (
     JAUSERVE_PROMPT_VERSION,
     cleanup_expired_flyers,
     filter_enabled_campaigns,
-    merged_items_to_raw_offers,
+    merged_items_to_raw_offer_pairs,
     parse_flyer_listing_html,
 )
 from app.collectors.registry import registry
@@ -33,11 +34,13 @@ from app.processing.catalog_enrichment import (
     load_online_catalog_metadata,
     recover_missing_brands,
 )
+from app.processing.flyer_crops import crop_flyer_item
 from app.processing.flyer_extractor import (
     BandExtractionSummary,
     CollectionTelemetry,
     FlyerVisionExtractor,
     GeminiFlyerExtractor,
+    MergedFlyerItem,
     build_campaign_summary,
     compute_enrichment_counts,
     count_bbox_telemetry,
@@ -204,6 +207,7 @@ class JauServeFlyerCollector(SupermarketCollector):
                 ScrapeExtractionRepository(self._conn) if self._conn is not None else None
             )
             all_offers: list[RawOffer] = []
+            crop_contexts: list[tuple[Path, str, MergedFlyerItem]] = []
 
             for campaign_idx, item in enumerate(selected, start=1):
                 campaign_started = monotonic()
@@ -286,11 +290,12 @@ class JauServeFlyerCollector(SupermarketCollector):
                     known_store_numbers=self.settings.jauserve_store_numbers,
                     confidence_threshold=self.settings.flyer_confidence_threshold,
                 )
-                offers = merged_items_to_raw_offers(
+                offer_pairs = merged_items_to_raw_offer_pairs(
                     merged,
                     listing_item=item,
                     sao_carlos_stores=self.settings.jauserve_store_numbers,
                 )
+                offers = [offer for _, offer in offer_pairs]
                 summary = build_campaign_summary(
                     campaign_key=item.campaign_key,
                     title=item.title,
@@ -306,6 +311,8 @@ class JauServeFlyerCollector(SupermarketCollector):
                 log_campaign_summary(logger, summary)
                 telemetry.campaigns.append(summary)
                 all_offers.extend(offers)
+                for merged_item, _ in offer_pairs:
+                    crop_contexts.append((pdf_path, sha256, merged_item))
 
             removed_pdfs = cleanup_expired_flyers(
                 self.settings.flyer_storage_dir,
@@ -342,6 +349,51 @@ class JauServeFlyerCollector(SupermarketCollector):
                     image_added,
                 )
                 all_offers = enriched_offers
+
+            if self.settings.jauserve_flyer_crops_enabled and all_offers:
+                media_prefix = self.settings.flyer_media_url_prefix.rstrip("/")
+                cropped_offers: list[RawOffer] = []
+                for offer, (pdf_path, sha256, merged_item) in zip(
+                    all_offers,
+                    crop_contexts,
+                    strict=True,
+                ):
+                    if offer.image_url is not None:
+                        telemetry.image_crop_skipped += 1
+                        cropped_offers.append(offer)
+                        continue
+                    if merged_item.item.image_bbox is None or merged_item.band_clip is None:
+                        telemetry.image_crop_skipped += 1
+                        cropped_offers.append(offer)
+                        continue
+                    crop_path = crop_flyer_item(
+                        pdf_path=pdf_path,
+                        pdf_sha256=sha256,
+                        page_number=merged_item.page_number,
+                        band_index=merged_item.band_index,
+                        item_index=merged_item.item_index,
+                        band_clip=merged_item.band_clip,
+                        image_bbox=merged_item.item.image_bbox,
+                        media_dir=self.settings.flyer_media_dir,
+                        supermarket_slug=self.supermarket_slug,
+                        jpeg_quality=self.settings.flyer_jpeg_quality,
+                    )
+                    if crop_path is None:
+                        telemetry.image_crop_rejected += 1
+                        cropped_offers.append(offer)
+                        continue
+                    telemetry.image_crop_added += 1
+                    crop_url = f"{media_prefix}/{self.supermarket_slug}/{crop_path.name}"
+                    cropped_offers.append(offer.model_copy(update={"image_url": crop_url}))
+                all_offers = cropped_offers
+                if telemetry.image_crop_added or telemetry.image_crop_rejected:
+                    logger.info(
+                        "Cropped flyer product images: added=%d skipped=%d rejected=%d",
+                        telemetry.image_crop_added,
+                        telemetry.image_crop_skipped,
+                        telemetry.image_crop_rejected,
+                    )
+
             populate_physical_coverage_telemetry(
                 telemetry,
                 all_offers,

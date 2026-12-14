@@ -116,6 +116,9 @@ def _collect(
                 "image_source_crop": telemetry.image_source_crop,
                 "bbox_present": telemetry.bbox_present,
                 "bbox_rejected": telemetry.bbox_rejected,
+                "image_crop_added": telemetry.image_crop_added,
+                "image_crop_skipped": telemetry.image_crop_skipped,
+                "image_crop_rejected": telemetry.image_crop_rejected,
             }
         print(json.dumps(payload, default=str))
     else:

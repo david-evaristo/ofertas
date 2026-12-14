@@ -110,6 +110,9 @@ class CollectionTelemetry:
     image_source_crop: int = 0
     bbox_present: int = 0
     bbox_rejected: int = 0
+    image_crop_added: int = 0
+    image_crop_skipped: int = 0
+    image_crop_rejected: int = 0
 
 
 def _format_size_mb(size_bytes: int) -> str:
@@ -554,6 +557,9 @@ class MergedFlyerItem:
     review_reason: str | None
     campaign_only_stores: tuple[str, ...] = ()
     is_online_only: bool = False
+    band_index: int = 0
+    band_clip: tuple[float, float, float, float] | None = None
+    item_index: int = 0
 
 
 def _round_price(value: float | None) -> Decimal | None:
@@ -644,7 +650,17 @@ def merge_band_extractions(
 
     # Track distinct regular prices seen per (normalized_name, normalized_unit) across bands.
     prices_by_product: dict[tuple[str, str], set[Decimal | None]] = {}
-    deduped: dict[tuple[str, str, Decimal | None], tuple[int, FlyerItemExtraction, list[str]]] = {}
+    deduped: dict[
+        tuple[str, str, Decimal | None],
+        tuple[
+            int,
+            int,
+            tuple[float, float, float, float] | None,
+            int,
+            FlyerItemExtraction,
+            list[str],
+        ],
+    ] = {}
     campaign_only_stores: list[str] = []
     is_online_only = any(ext.is_online_only for _, ext in band_results)
 
@@ -652,7 +668,7 @@ def merge_band_extractions(
         for store_code in _normalize_store_list(extraction.campaign_only_stores):
             if store_code not in campaign_only_stores:
                 campaign_only_stores.append(store_code)
-        for item in extraction.items:
+        for item_idx, item in enumerate(extraction.items):
             canonical_name = _ensure_brand_in_name(item.name, item.brand)
             norm_name = _normalize_key_part(canonical_name)
             norm_unit = _normalize_key_part(item.unit or "un") or "un"
@@ -703,18 +719,53 @@ def merge_band_extractions(
             composite_key = (norm_name, norm_unit, reg_price)
             existing = deduped.get(composite_key)
             if existing is None:
-                deduped[composite_key] = (band.page_number, normalized_item, reasons)
+                deduped[composite_key] = (
+                    band.page_number,
+                    band.band_index,
+                    band.clip,
+                    item_idx,
+                    normalized_item,
+                    reasons,
+                )
             else:
-                prev_page, prev_item, prev_reasons = existing
+                (
+                    prev_page,
+                    prev_band_idx,
+                    prev_clip,
+                    prev_item_idx,
+                    prev_item,
+                    prev_reasons,
+                ) = existing
                 for reason in reasons:
                     _append_reason(prev_reasons, reason)
                 if normalized_item.confidence > prev_item.confidence:
-                    deduped[composite_key] = (band.page_number, normalized_item, prev_reasons)
+                    deduped[composite_key] = (
+                        band.page_number,
+                        band.band_index,
+                        band.clip,
+                        item_idx,
+                        normalized_item,
+                        prev_reasons,
+                    )
                 else:
-                    deduped[composite_key] = (prev_page, prev_item, prev_reasons)
+                    deduped[composite_key] = (
+                        prev_page,
+                        prev_band_idx,
+                        prev_clip,
+                        prev_item_idx,
+                        prev_item,
+                        prev_reasons,
+                    )
 
     merged: list[MergedFlyerItem] = []
-    for (norm_name, norm_unit, _), (page_number, item, reasons) in deduped.items():
+    for (norm_name, norm_unit, _), (
+        page_number,
+        band_index,
+        band_clip,
+        item_index,
+        item,
+        reasons,
+    ) in deduped.items():
         distinct_prices = {
             price
             for price in prices_by_product.get((norm_name, norm_unit), set())
@@ -733,6 +784,9 @@ def merge_band_extractions(
                 review_reason="; ".join(reasons) if reasons else None,
                 campaign_only_stores=tuple(campaign_only_stores),
                 is_online_only=is_online_only,
+                band_index=band_index,
+                band_clip=band_clip,
+                item_index=item_index,
             )
         )
 

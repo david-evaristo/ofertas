@@ -465,6 +465,7 @@ Todas as variáveis são carregadas do `.env` via `pydantic-settings`. Use [`.en
 | `JAUSERVE_PDP_MIN_DELAY_SECONDS` | `0.3` | Delay mínimo entre requisições de PDP. |
 | `JAUSERVE_PDP_MAX_DELAY_SECONDS` | `0.8` | Delay máximo entre requisições de PDP. |
 | `JAUSERVE_PDP_APPLY_CATEGORY` | `true` | Substitui a categoria genérica de promoções pela categoria folha do breadcrumb. |
+| `JAUSERVE_FLYER_CROPS_ENABLED` | `false` | Habilita o recorte da foto do produto no PDF para ofertas físicas sem imagem online. |
 | `SUPERTONIN_BASE_URL` | `https://www.supertonin.com.br` | Site alvo. |
 | `SUPERTONIN_OFFERS_PATH` | `/ofertas` | Página usada para capturar a sessão autenticada. |
 | `SUPERTONIN_API_BASE_URL` | `https://services.vipcommerce.com.br` | Host da API VipCommerce. |

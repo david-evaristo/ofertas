@@ -22,6 +22,7 @@ __all__ = [
     "cleanup_expired_flyers",
     "extract_valid_until_from_text",
     "filter_enabled_campaigns",
+    "merged_items_to_raw_offer_pairs",
     "merged_items_to_raw_offers",
     "parse_flyer_listing_html",
     "parse_iso_datetime",
@@ -242,14 +243,14 @@ def resolve_sao_carlos_stores(
     return "all", [f"store-{num}" for num in store_numbers]
 
 
-def merged_items_to_raw_offers(
+def merged_items_to_raw_offer_pairs(
     merged_items: Sequence[MergedFlyerItem],
     *,
     listing_item: FlyerListingItem,
     sao_carlos_stores: Sequence[str],
-) -> list[RawOffer]:
-    """Convert merged flyer items into `RawOffer` instances for ingestion."""
-    offers: list[RawOffer] = []
+) -> list[tuple[MergedFlyerItem, RawOffer]]:
+    """Convert merged flyer items into `(MergedFlyerItem, RawOffer)` pairs."""
+    pairs: list[tuple[MergedFlyerItem, RawOffer]] = []
     for merged in merged_items:
         item = merged.item
         resolved_scope, store_region_keys = resolve_sao_carlos_stores(
@@ -288,33 +289,53 @@ def merged_items_to_raw_offers(
             end_of_day=True,
         )
 
-        offers.append(
-            RawOffer(
-                supermarket_slug="jauserve",
-                store_region_key=None,
-                store_region_keys=store_region_keys,
-                channel="physical",
-                campaign_key=listing_item.campaign_key,
-                store_scope=resolved_scope,
-                name=item.name,
-                description=item.notes,
-                brand=item.brand,
-                unit=item.unit or "un",
-                category_path=[item.category] if item.category else [],
-                raw_current_price=raw_current,
-                raw_previous_price=item.previous_price,
-                raw_club_price=raw_club,
-                club_type=item.club_type,
-                requires_membership=item.requires_membership,
-                limit_per_customer=item.limit_per_customer,
-                valid_from=valid_from,
-                valid_until=valid_until,
-                campaign_tags=[listing_item.title],
-                confidence=item.confidence,
-                needs_review=merged.needs_review,
-                review_reason=merged.review_reason,
-                source_url=listing_item.pdf_url,
+        pairs.append(
+            (
+                merged,
+                RawOffer(
+                    supermarket_slug="jauserve",
+                    store_region_key=None,
+                    store_region_keys=store_region_keys,
+                    channel="physical",
+                    campaign_key=listing_item.campaign_key,
+                    store_scope=resolved_scope,
+                    name=item.name,
+                    description=item.notes,
+                    brand=item.brand,
+                    unit=item.unit or "un",
+                    category_path=[item.category] if item.category else [],
+                    raw_current_price=raw_current,
+                    raw_previous_price=item.previous_price,
+                    raw_club_price=raw_club,
+                    club_type=item.club_type,
+                    requires_membership=item.requires_membership,
+                    limit_per_customer=item.limit_per_customer,
+                    valid_from=valid_from,
+                    valid_until=valid_until,
+                    campaign_tags=[listing_item.title],
+                    confidence=item.confidence,
+                    needs_review=merged.needs_review,
+                    review_reason=merged.review_reason,
+                    source_url=listing_item.pdf_url,
+                ),
             )
         )
-    return offers
+    return pairs
+
+
+def merged_items_to_raw_offers(
+    merged_items: Sequence[MergedFlyerItem],
+    *,
+    listing_item: FlyerListingItem,
+    sao_carlos_stores: Sequence[str],
+) -> list[RawOffer]:
+    """Convert merged flyer items into `RawOffer` instances for ingestion."""
+    return [
+        offer
+        for _, offer in merged_items_to_raw_offer_pairs(
+            merged_items,
+            listing_item=listing_item,
+            sao_carlos_stores=sao_carlos_stores,
+        )
+    ]
 
