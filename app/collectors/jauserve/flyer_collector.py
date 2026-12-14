@@ -42,6 +42,7 @@ from app.processing.flyer_extractor import (
     log_campaign_summary,
     log_flyer_discovery,
     merge_band_extractions,
+    populate_physical_coverage_telemetry,
 )
 from app.processing.pdf_slicer import slice_pdf_to_bands, store_flyer_pdf
 
@@ -323,6 +324,11 @@ class JauServeFlyerCollector(SupermarketCollector):
                     image_added,
                 )
                 all_offers = enriched_offers
+            populate_physical_coverage_telemetry(
+                telemetry,
+                all_offers,
+                media_url_prefix=self.settings.flyer_media_url_prefix,
+            )
             self.telemetry = telemetry
             return all_offers
         finally:

@@ -212,3 +212,82 @@ def test_ground_truth_133_items_evaluation() -> None:
         else:
             assert offer.club_price is None
 
+
+def test_jauserve_physical_fixtures_parse_cleanly() -> None:
+    """Ensure the Jauserve flyer listing and band fixtures parse into valid models."""
+    fixtures_dir = Path(__file__).resolve().parents[1] / "fixtures"
+    listing_html = (fixtures_dir / "jauserve_flyers_listing.html").read_text(encoding="utf-8")
+    listing_items = parse_flyer_listing_html(
+        listing_html,
+        listing_url=LISTING_URL,
+        reference_year=2026,
+    )
+    assert len(listing_items) == 2
+    assert listing_items[0].campaign_key == "tabloide-jau-serve-card-08-a-14-dezembro"
+    assert listing_items[0].html_valid_until == "2026-12-14"
+
+    band_payload = (fixtures_dir / "jauserve_flyer_band.json").read_text(encoding="utf-8")
+    extraction = FlyerBandExtraction.model_validate_json(band_payload)
+    assert len(extraction.items) == 3
+    assert extraction.items[0].brand == "Imperio"
+    assert extraction.items[2].brand is None
+
+
+def test_populate_physical_coverage_telemetry_counts_sources() -> None:
+    """Compute physical coverage ratios and online vs. crop image counts."""
+    from app.domain.schemas import RawOffer
+    from app.processing.flyer_extractor import (
+        CollectionTelemetry,
+        populate_physical_coverage_telemetry,
+    )
+
+    offers = [
+        RawOffer(
+            supermarket_slug="jauserve",
+            channel="physical",
+            name="Item A",
+            brand="BrandA",
+            unit="un",
+            raw_current_price=Decimal("5.00"),
+            ean="7891000100103",
+            image_url="https://cdn.example.com/a.jpg",
+            source_url="https://example.com/flyer.pdf",
+        ),
+        RawOffer(
+            supermarket_slug="jauserve",
+            channel="physical",
+            name="Item B",
+            brand="BrandB",
+            unit="un",
+            raw_current_price=Decimal("6.00"),
+            image_url="/api/media/jauserve/abc_1_0_1.jpg",
+            source_url="https://example.com/flyer.pdf",
+        ),
+        RawOffer(
+            supermarket_slug="jauserve",
+            channel="physical",
+            name="Item C",
+            brand=None,
+            unit="un",
+            raw_current_price=Decimal("7.00"),
+            source_url="https://example.com/flyer.pdf",
+        ),
+        RawOffer(
+            supermarket_slug="jauserve",
+            channel="physical",
+            name="Item D",
+            brand="BrandD",
+            unit="un",
+            raw_current_price=Decimal("8.00"),
+            source_url="https://example.com/flyer.pdf",
+        ),
+    ]
+    telemetry = CollectionTelemetry()
+    populate_physical_coverage_telemetry(telemetry, offers)
+
+    assert telemetry.physical_ean_coverage == 0.25
+    assert telemetry.physical_image_coverage == 0.5
+    assert telemetry.physical_brand_coverage == 0.75
+    assert telemetry.image_source_online == 1
+    assert telemetry.image_source_crop == 1
+

@@ -209,8 +209,13 @@ def test_overview_counts_enrichment_and_catalog_reference(conn: sqlite3.Connecti
     p1 = _insert_product(conn, sm_id, 1, "item-a")
     p2 = _insert_product(conn, sm_id, 1, "item-b")
     conn.execute(
-        "UPDATE products SET ean = '7896104995594', image_url = 'https://img/a.jpg' WHERE id = ?",
+        "UPDATE products SET ean = '7896104995594', image_url = 'https://img/a.jpg', "
+        "brand = 'BrandA' WHERE id = ?",
         (p1,),
+    )
+    conn.execute(
+        "UPDATE products SET image_url = '/api/media/jauserve/crop_b.jpg' WHERE id = ?",
+        (p2,),
     )
     _insert_offer(conn, p1, content_hash="h1")
     _insert_offer(conn, p2, content_hash="h2")
@@ -234,7 +239,10 @@ def test_overview_counts_enrichment_and_catalog_reference(conn: sqlite3.Connecti
     assert overview.active_products == 2
     assert overview.active_ean_eligible == 2
     assert overview.active_with_ean == 1
-    assert overview.active_with_image == 1
+    assert overview.active_with_image == 2
+    assert overview.active_with_brand == 1
+    assert overview.image_source_online == 1
+    assert overview.image_source_crop == 1
     assert overview.active_standardized == 1
     assert overview.catalog_reference_count == 1
 

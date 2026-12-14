@@ -109,6 +109,11 @@ def _collect(
                 "matched_offers": telemetry.enriched_offers,
                 "ean_added": telemetry.enriched_ean,
                 "image_url_added": telemetry.enriched_image_url,
+                "physical_ean_coverage": telemetry.physical_ean_coverage,
+                "physical_image_coverage": telemetry.physical_image_coverage,
+                "physical_brand_coverage": telemetry.physical_brand_coverage,
+                "image_source_online": telemetry.image_source_online,
+                "image_source_crop": telemetry.image_source_crop,
             }
         print(json.dumps(payload, default=str))
     else:

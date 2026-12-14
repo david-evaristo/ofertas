@@ -103,6 +103,11 @@ class CollectionTelemetry:
     enriched_ean: int = 0
     enriched_image_url: int = 0
     expired_pdfs_removed: int = 0
+    physical_ean_coverage: float = 0.0
+    physical_image_coverage: float = 0.0
+    physical_brand_coverage: float = 0.0
+    image_source_online: int = 0
+    image_source_crop: int = 0
 
 
 def _format_size_mb(size_bytes: int) -> str:
@@ -854,3 +859,35 @@ def compute_enrichment_counts(
         if added_image:
             image_added += 1
     return matched, ean_added, image_added
+
+
+def populate_physical_coverage_telemetry(
+    telemetry: CollectionTelemetry,
+    offers: Sequence[RawOffer],
+    *,
+    media_url_prefix: str = "/api/media",
+) -> None:
+    """Populate physical offer coverage and image source counters on telemetry."""
+    total = len(offers)
+    if total == 0:
+        telemetry.physical_ean_coverage = 0.0
+        telemetry.physical_image_coverage = 0.0
+        telemetry.physical_brand_coverage = 0.0
+        telemetry.image_source_online = 0
+        telemetry.image_source_crop = 0
+        return
+
+    prefix = media_url_prefix.rstrip("/") + "/"
+    ean_count = sum(1 for offer in offers if offer.ean)
+    image_count = sum(1 for offer in offers if offer.image_url)
+    brand_count = sum(1 for offer in offers if offer.brand and offer.brand.strip())
+    crop_count = sum(
+        1 for offer in offers if offer.image_url and offer.image_url.startswith(prefix)
+    )
+    online_count = image_count - crop_count
+
+    telemetry.physical_ean_coverage = round(ean_count / total, 4)
+    telemetry.physical_image_coverage = round(image_count / total, 4)
+    telemetry.physical_brand_coverage = round(brand_count / total, 4)
+    telemetry.image_source_online = online_count
+    telemetry.image_source_crop = crop_count
