@@ -336,3 +336,90 @@ def test_jauserve_collector_configures_jauserve_v1_prompt() -> None:
     assert "image_bbox" in extractor._prompt  # type: ignore[attr-defined]
     assert "brand" in extractor._prompt.lower()  # type: ignore[attr-defined]
 
+
+def test_crop_flyer_item_renders_jpeg_idempotently_and_rejects_invalid(tmp_path: Path) -> None:
+    """Render valid crops, skip too-small/invalid boxes, and avoid overwriting files."""
+    import pymupdf
+
+    from app.processing.flyer_crops import crop_flyer_item
+    from app.processing.pdf_slicer import slice_pdf_to_bands
+
+    doc = pymupdf.open()
+    page = doc.new_page(width=595, height=842)
+    shape = page.new_shape()
+    shape.draw_rect(pymupdf.Rect(50, 50, 250, 250))
+    shape.finish(color=(0.1, 0.2, 0.3), fill=(0.8, 0.4, 0.2))
+    shape.commit()
+    pdf_bytes = doc.tobytes()
+    doc.close()
+
+    pdf_path = tmp_path / "sample.pdf"
+    pdf_path.write_bytes(pdf_bytes)
+    bands = slice_pdf_to_bands(pdf_path, dpi=150, bands_per_page=2, overlap_ratio=0.1)
+    assert bands[0].clip is not None
+
+    media_dir = tmp_path / "media"
+    crop_path = crop_flyer_item(
+        pdf_path=pdf_path,
+        pdf_sha256="abcdef0123456789abcdef0123456789",
+        page_number=1,
+        band_index=0,
+        item_index=2,
+        band_clip=bands[0].clip,
+        image_bbox=[100, 100, 450, 550],
+        media_dir=media_dir,
+        supermarket_slug="jauserve",
+    )
+    assert crop_path is not None
+    assert crop_path.exists()
+    assert crop_path.name == "abcdef0123456789_1_0_2.jpg"
+    first_bytes = crop_path.read_bytes()
+    assert len(first_bytes) > 0
+
+    # Idempotent: calling again returns the same path without overwriting.
+    crop_path.write_bytes(b"sentinel")
+    second_path = crop_flyer_item(
+        pdf_path=pdf_path,
+        pdf_sha256="abcdef0123456789abcdef0123456789",
+        page_number=1,
+        band_index=0,
+        item_index=2,
+        band_clip=bands[0].clip,
+        image_bbox=[100, 100, 450, 550],
+        media_dir=media_dir,
+        supermarket_slug="jauserve",
+    )
+    assert second_path == crop_path
+    assert crop_path.read_bytes() == b"sentinel"
+
+    # Invalid bbox or too-small pixel dimensions return None without creating files.
+    assert (
+        crop_flyer_item(
+            pdf_path=pdf_path,
+            pdf_sha256="abcdef0123456789abcdef0123456789",
+            page_number=1,
+            band_index=0,
+            item_index=3,
+            band_clip=bands[0].clip,
+            image_bbox=[400, 100, 100, 500],
+            media_dir=media_dir,
+        )
+        is None
+    )
+    assert (
+        crop_flyer_item(
+            pdf_path=pdf_path,
+            pdf_sha256="abcdef0123456789abcdef0123456789",
+            page_number=1,
+            band_index=0,
+            item_index=4,
+            band_clip=bands[0].clip,
+            image_bbox=[100, 100, 250, 300],
+            media_dir=media_dir,
+            min_side_px=9999,
+        )
+        is None
+    )
+    assert not (media_dir / "jauserve" / "abcdef0123456789_1_0_3.jpg").exists()
+    assert not (media_dir / "jauserve" / "abcdef0123456789_1_0_4.jpg").exists()
+
