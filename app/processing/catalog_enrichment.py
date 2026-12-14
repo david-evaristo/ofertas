@@ -577,6 +577,10 @@ def resolve_catalog_match(
         extra_guards = bool(item.guard_tokens - target_guards)
 
         if target_tokens <= item.tokens:
+            if len(target_tokens) >= 3:
+                union = len(target_tokens | item.tokens)
+                if union and (len(target_tokens) / union) < 0.45:
+                    continue
             score = 1.0
         else:
             intersection = len(target_tokens & item.tokens)
