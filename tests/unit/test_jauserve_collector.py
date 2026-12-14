@@ -2,10 +2,12 @@
 
 from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 import pytest
+from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from app.collectors.base import RobotsPolicy
 from app.collectors.jauserve.collector import JauServeCollector
@@ -95,10 +97,12 @@ class FakePage:
         self.page_number_by_url: dict[tuple[str | None, str], int] = {}
         self.next_page_by_region: dict[str | None, int] = {}
         self.attempt_by_page: dict[tuple[str | None, int], int] = {}
+        self.goto_urls: list[str] = []
         self.current_page = 1
 
     async def goto(self, url: str, **kwargs: Any) -> FakeResponse:
         """Return a response, or raise when the hook asks for a failure."""
+        self.goto_urls.append(url)
         postcode = self.context.request.last_postcode
         url_key = (postcode, url)
         if url_key not in self.page_number_by_url:
@@ -123,6 +127,32 @@ class FakePage:
         """Return the payload for the current region page."""
         index = min(self.current_page - 1, len(self.payloads) - 1)
         return self.payloads[index]
+
+    async def wait_for_selector(
+        self, selector: str, *, timeout: int | None = None
+    ) -> None:
+        """Fail like Playwright when the current fake page has no tiles."""
+        index = min(self.current_page - 1, len(self.payloads) - 1)
+        if not self.payloads[index].get("tiles"):
+            raise PlaywrightTimeoutError(f"Timeout waiting for {selector}")
+
+
+class FakeRoute:
+    """Minimal Playwright route that records how it was resolved."""
+
+    def __init__(self, resource_type: str) -> None:
+        """Store the request resource type."""
+        self.request = SimpleNamespace(resource_type=resource_type)
+        self.aborted = False
+        self.continued = False
+
+    async def abort(self) -> None:
+        """Record an aborted request."""
+        self.aborted = True
+
+    async def continue_(self) -> None:
+        """Record a continued request."""
+        self.continued = True
 
 
 @pytest.fixture
@@ -186,6 +216,45 @@ async def test_pagination_collects_all_pages(
     assert [offer.external_id for offer in offers] == ["1", "2", "3", "4"]
     assert collector.incomplete_regions == set()
     assert collector.complete is True
+    assert "Search-UpdateGrid" in page.goto_urls[0]
+
+
+async def test_first_page_falls_back_to_search_show_when_fragment_is_empty(
+    settings: Settings, policy: RobotsPolicy
+) -> None:
+    """Use Search-Show when the lighter grid fragment yields no tiles."""
+    page = FakePage(
+        [
+            payload([], total=None),
+            payload([tile("1", "A")], total=1),
+        ]
+    )
+    collector = build_collector(settings)
+
+    offers = await collector._collect_store(page, policy, POSTCODE_A)
+
+    assert [offer.external_id for offer in offers] == ["1"]
+    assert "Search-UpdateGrid" in page.goto_urls[0]
+    assert "Search-Show" in page.goto_urls[1]
+    assert collector.incomplete_regions == set()
+    assert collector.complete is True
+
+
+async def test_block_heavy_assets_aborts_images_media_and_fonts() -> None:
+    """Abort heavy assets while allowing documents and scripts."""
+    collector = JauServeCollector()
+
+    for resource_type in ("image", "media", "font"):
+        route = FakeRoute(resource_type)
+        await collector._block_heavy_assets(route)  # type: ignore[arg-type]
+        assert route.aborted is True
+        assert route.continued is False
+
+    for resource_type in ("document", "script", "xhr"):
+        route = FakeRoute(resource_type)
+        await collector._block_heavy_assets(route)  # type: ignore[arg-type]
+        assert route.aborted is False
+        assert route.continued is True
 
 
 async def test_fully_duplicated_page_does_not_stop_collection(

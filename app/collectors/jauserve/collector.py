@@ -6,7 +6,13 @@ import random
 from typing import Any, ClassVar
 from urllib.parse import parse_qs, urlencode, urljoin, urlparse, urlunparse
 
-from playwright.async_api import BrowserContext, Page, async_playwright
+from playwright.async_api import (
+    BrowserContext,
+    Page,
+    Route,
+    async_playwright,
+)
+from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from app.collectors.base import (
     MISSING_ROBOTS_STATUSES,
@@ -102,6 +108,18 @@ class JauServeCollector(SupermarketCollector):
         )
         return f"{self.base_url}{self.SITE_PATH_PREFIX}/Search-Show?{query}"
 
+    def fragment_url(self, start: int = 0) -> str:
+        """Build the lighter grid-fragment URL used for the first page."""
+        query = urlencode(
+            {
+                "cgid": self.CATEGORY_ID,
+                "pmin": "0,01",
+                "start": start,
+                "sz": self.PAGE_SIZE,
+            }
+        )
+        return f"{self.base_url}{self.SITE_PATH_PREFIX}/Search-UpdateGrid?{query}"
+
     async def collect(self) -> list[RawOffer]:
         """Select every configured store and return the offers found in each one."""
         postcodes = self.settings.jauserve_postcodes
@@ -121,6 +139,8 @@ class JauServeCollector(SupermarketCollector):
                     user_agent=self.settings.scraper_user_agent,
                     viewport={"width": 1366, "height": 900},
                 )
+                if self.settings.jauserve_block_assets:
+                    await context.route("**/*", self._block_heavy_assets)
                 policy = await self._load_robots(context)
                 page = await context.new_page()
                 return await self._collect_regions(page, policy)
@@ -184,6 +204,13 @@ class JauServeCollector(SupermarketCollector):
     def _mark_region_incomplete(self, postcode: str) -> None:
         """Record that a region could not be collected completely."""
         self.incomplete_regions.add(postcode)
+
+    async def _block_heavy_assets(self, route: Route) -> None:
+        """Abort heavy asset requests while allowing the page and its data."""
+        if route.request.resource_type in {"image", "media", "font"}:
+            await route.abort()
+        else:
+            await route.continue_()
 
     async def _select_store(
         self, context: BrowserContext, postcode: str, policy: RobotsPolicy
@@ -260,7 +287,7 @@ class JauServeCollector(SupermarketCollector):
         await self._select_store(page.context, postcode, policy)
 
         collected: dict[str, RawOffer] = {}
-        url = self.category_url()
+        url = self.fragment_url()
         visited: set[str] = set()
         seen_pids: set[str] = set()
         max_pages = self.settings.jauserve_max_pages
@@ -270,6 +297,7 @@ class JauServeCollector(SupermarketCollector):
         duplicate_pages = 0
         expected_total: int | None = None
         stop_reason = "unknown"
+        first_page_fallback_used = False
 
         for page_number in range(1, max_pages + 1):
             page_started = asyncio.get_running_loop().time()
@@ -302,6 +330,7 @@ class JauServeCollector(SupermarketCollector):
                 )
                 break
             pages_visited += 1
+            await self._wait_for_tiles(page, expected_total, len(collected))
 
             data = await self._extract_page(page)
             tiles = data.get("tiles") or []
@@ -343,6 +372,16 @@ class JauServeCollector(SupermarketCollector):
             )
 
             if not tiles:
+                if page_number == 1 and not first_page_fallback_used:
+                    first_page_fallback_used = True
+                    logger.warning(
+                        "Grid fragment returned no tiles for postcode %s; "
+                        "falling back to the full Search-Show page",
+                        postcode,
+                    )
+                    url = self.category_url()
+                    await self._delay()
+                    continue
                 stop_reason = "empty_page"
                 break
             if isinstance(total, int) and len(collected) >= total:
@@ -411,6 +450,23 @@ class JauServeCollector(SupermarketCollector):
         if stop_reason in {"empty_page", "page_error", "repeated_url", "max_pages"}:
             return False
         return True
+
+    async def _wait_for_tiles(
+        self, page: Page, expected_total: int | None, collected: int
+    ) -> None:
+        """Wait briefly for grid tiles when the page should still have products."""
+        if expected_total is not None and collected >= expected_total:
+            return
+        try:
+            await page.wait_for_selector(
+                ".grid-tile[data-pid]",
+                timeout=self.settings.jauserve_response_timeout_ms,
+            )
+        except PlaywrightTimeoutError:
+            logger.debug(
+                "No grid tiles appeared within %dms; extracting the page anyway",
+                self.settings.jauserve_response_timeout_ms,
+            )
 
     async def _goto_with_retry(self, page: Page, url: str) -> None:
         """Navigate to `url`, retrying transient failures with backoff."""

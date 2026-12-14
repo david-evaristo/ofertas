@@ -199,6 +199,11 @@ def test_collector_builds_store_and_category_urls() -> None:
         "pt_BR/Search-Show?cgid=Rotina&start=0&sz=16"
     )
     assert "start=16" in collector.category_url(16)
+    assert collector.fragment_url(0) == (
+        "https://www.jauserve.com.br/on/demandware.store/Sites-JauServe-Site/"
+        "pt_BR/Search-UpdateGrid?cgid=Rotina&pmin=0%2C01&start=0&sz=16"
+    )
+    assert "start=32" in collector.fragment_url(32)
 
 
 def test_collector_resolves_and_validates_next_url() -> None:
