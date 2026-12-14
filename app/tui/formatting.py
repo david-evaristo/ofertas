@@ -210,6 +210,11 @@ def summary_markup(
         ),
         _leader("Imagens", _coverage_text(overview.active_with_image, overview.active_products)),
         _leader(
+            "  Online / Crop",
+            f"{overview.image_source_online} / {overview.image_source_crop}",
+        ),
+        _leader("Marcas", _coverage_text(overview.active_with_brand, overview.active_products)),
+        _leader(
             "Padronizados",
             _coverage_text(overview.active_standardized, overview.active_products),
         ),

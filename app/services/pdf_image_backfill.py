@@ -33,7 +33,28 @@ class PdfImageBackfillReport:
     products_updated: int = 0
     skipped_no_pdf: int = 0
     skipped_no_match: int = 0
+    skipped_raster_pages: int = 0
+    skipped_raster_pdfs: int = 0
     dry_run: bool = False
+
+
+def _is_raster_only_page(page: pymupdf.Page, text_blocks: Sequence[PdfTextBlock]) -> bool:
+    """Return True when a PDF page has no text blocks and a full-page raster image."""
+    if text_blocks:
+        return False
+    page_area = float(page.rect.width) * float(page.rect.height)
+    if page_area <= 0:
+        return False
+    for info in page.get_image_info(xrefs=False):
+        bbox = info.get("bbox")
+        if not bbox or len(bbox) != 4:
+            continue
+        img_area = max(0.0, float(bbox[2]) - float(bbox[0])) * max(
+            0.0, float(bbox[3]) - float(bbox[1])
+        )
+        if img_area / page_area >= 0.95:
+            return True
+    return False
 
 
 def _pdf_sha12(pdf_path: Path, recorded_sha: str | None) -> str:
@@ -132,15 +153,26 @@ def backfill_pdf_images(
             page_cache: dict[
                 int, tuple[list[PdfTextBlock], list[PdfImageCandidate]]
             ] = {}
+            raster_pages = 0
             for page_idx in range(len(doc)):
-                page_cache[page_idx] = extract_page_candidates(doc[page_idx])
+                page = doc[page_idx]
+                text_blocks, image_candidates = extract_page_candidates(page)
+                if _is_raster_only_page(page, text_blocks):
+                    raster_pages += 1
+                    report.skipped_raster_pages += 1
+                    continue
+                page_cache[page_idx] = (text_blocks, image_candidates)
+
+            if raster_pages == len(doc):
+                report.skipped_raster_pdfs += 1
+                report.skipped_no_match += len(pdf_rows)
+                continue
 
             for row in pdf_rows:
                 if should_stop is not None and should_stop():
                     break
                 matched_candidate: PdfImageCandidate | None = None
-                for page_idx in range(len(doc)):
-                    text_blocks, image_candidates = page_cache[page_idx]
+                for _page_idx, (text_blocks, image_candidates) in page_cache.items():
                     candidate = match_product_to_pdf_image(
                         name=str(row["name"]),
                         brand=row["brand"],

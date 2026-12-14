@@ -63,6 +63,7 @@ class Settings(BaseSettings):
     )
     jauserve_sao_carlos_store_numbers: str = "06,07,09,10,13,18,22,32"
     jauserve_flyers_enabled_campaigns: str = ""
+    jauserve_flyer_crops_enabled: bool = False
     jauserve_pdp_max_fetches: int = Field(default=200, ge=1, le=2000)
     jauserve_pdp_batch_size: int = Field(default=10, ge=1, le=50)
     jauserve_pdp_max_concurrency: int = Field(default=3, ge=1, le=20)

@@ -24,6 +24,9 @@ class SupermarketOverview:
     active_ean_eligible: int = 0
     active_with_ean: int = 0
     active_with_image: int = 0
+    active_with_brand: int = 0
+    image_source_online: int = 0
+    image_source_crop: int = 0
     active_standardized: int = 0
     catalog_reference_count: int = 0
 
@@ -126,6 +129,19 @@ def _overview_for_slug(conn: sqlite3.Connection, slug: str) -> SupermarketOvervi
             SUM(CASE WHEN p.ean IS NOT NULL THEN 1 ELSE 0 END) AS with_ean,
             SUM(CASE WHEN p.image_url IS NOT NULL THEN 1 ELSE 0 END) AS with_image,
             SUM(
+                CASE WHEN p.brand IS NOT NULL AND TRIM(p.brand) != '' THEN 1 ELSE 0 END
+            ) AS with_brand,
+            SUM(
+                CASE
+                    WHEN p.image_url IS NOT NULL AND p.image_url NOT LIKE '/api/media/%'
+                    THEN 1
+                    ELSE 0
+                END
+            ) AS image_source_online,
+            SUM(
+                CASE WHEN p.image_url LIKE '/api/media/%' THEN 1 ELSE 0 END
+            ) AS image_source_crop,
+            SUM(
                 CASE WHEN EXISTS (
                     SELECT 1 FROM product_normalizations pn WHERE pn.product_id = p.id
                 ) THEN 1 ELSE 0 END
@@ -177,6 +193,9 @@ def _overview_for_slug(conn: sqlite3.Connection, slug: str) -> SupermarketOvervi
         active_ean_eligible=ean_eligible,
         active_with_ean=int(coverage["with_ean"] or 0),
         active_with_image=int(coverage["with_image"] or 0),
+        active_with_brand=int(coverage["with_brand"] or 0),
+        image_source_online=int(coverage["image_source_online"] or 0),
+        image_source_crop=int(coverage["image_source_crop"] or 0),
         active_standardized=int(coverage["standardized"] or 0),
         catalog_reference_count=int(ref_count or 0),
     )
@@ -226,6 +245,19 @@ def global_overview(conn: sqlite3.Connection) -> SupermarketOverview:
             SUM(CASE WHEN p.ean IS NOT NULL THEN 1 ELSE 0 END) AS with_ean,
             SUM(CASE WHEN p.image_url IS NOT NULL THEN 1 ELSE 0 END) AS with_image,
             SUM(
+                CASE WHEN p.brand IS NOT NULL AND TRIM(p.brand) != '' THEN 1 ELSE 0 END
+            ) AS with_brand,
+            SUM(
+                CASE
+                    WHEN p.image_url IS NOT NULL AND p.image_url NOT LIKE '/api/media/%'
+                    THEN 1
+                    ELSE 0
+                END
+            ) AS image_source_online,
+            SUM(
+                CASE WHEN p.image_url LIKE '/api/media/%' THEN 1 ELSE 0 END
+            ) AS image_source_crop,
+            SUM(
                 CASE WHEN EXISTS (
                     SELECT 1 FROM product_normalizations pn WHERE pn.product_id = p.id
                 ) THEN 1 ELSE 0 END
@@ -264,6 +296,9 @@ def global_overview(conn: sqlite3.Connection) -> SupermarketOverview:
         active_ean_eligible=ean_eligible,
         active_with_ean=int(coverage["with_ean"] or 0),
         active_with_image=int(coverage["with_image"] or 0),
+        active_with_brand=int(coverage["with_brand"] or 0),
+        image_source_online=int(coverage["image_source_online"] or 0),
+        image_source_crop=int(coverage["image_source_crop"] or 0),
         active_standardized=int(coverage["standardized"] or 0),
         catalog_reference_count=int(ref_count or 0),
     )
