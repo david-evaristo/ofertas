@@ -477,3 +477,21 @@ Os `pid` `7894650008546` e `7894650012550` (mesmo produto, preços 18,99 e 19,69
 colapsam no mesmo `dedup_key`, então 603 ofertas viram 602 produtos ativos e o
 preço da última oferta processada prevalece. É um comportamento da identidade de
 produto (fora do escopo deste plano) e deve ser tratado separadamente.
+
+### 8.4 Enriquecimento do físico pelo catálogo online
+
+Com o catálogo online saudável, a Fase 4 foi validada com uma coleta física real
+(encartes em cache, `llm_calls=0`):
+
+| Métrica | Antes | Depois |
+| --- | ---: | ---: |
+| Ofertas físicas ativas | 104 | 104 |
+| Produtos com EAN | 5 | 20 |
+| Produtos com imagem | 4 | 19 |
+
+A coleta reportou `enrichment: matched_offers=17, ean_added=17,
+image_url_added=17`, e o `status` permaneceu `success`. O
+`enrich --supermarket jauserve --local-only --dry-run` encontrou apenas 8
+produtos pendentes, todos sem marca suficiente para match; o
+`backfill-pdf-images --supermarket jauserve --dry-run` não encontrou novas
+imagens porque o catálogo online já cobriu os casos restantes.
