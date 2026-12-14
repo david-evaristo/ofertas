@@ -6,6 +6,9 @@ import unicodedata
 DEFAULT_CATEGORY_NAME = "Sem Categoria"
 DEFAULT_CATEGORY_SLUG = "sem-categoria"
 
+PLACEHOLDER_CATEGORY_SLUGS = frozenset({DEFAULT_CATEGORY_SLUG, "promocoes-e-ofertas"})
+"""Category slugs that carry no product information and may be replaced."""
+
 _NON_WORD = re.compile(r"[^a-z0-9]+")
 
 
