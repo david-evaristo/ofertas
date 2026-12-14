@@ -309,6 +309,62 @@ async def test_incomplete_collection_skips_deactivation(
     assert run.error == "incomplete collection; deactivation skipped"
 
 
+async def test_incomplete_region_skips_deactivation_only_for_that_region(
+    conn: sqlite3.Connection,
+    settings: Settings,
+) -> None:
+    """Skip deactivation for a failed region while other regions stay complete."""
+    offers = [
+        RawOffer(
+            supermarket_slug="jauserve",
+            store_region_key="13560-190",
+            external_id="centro-1",
+            name="Product Centro",
+            raw_current_price="10.00",
+            source_url="https://www.jauserve.com.br/centro-1.html",
+        ),
+        RawOffer(
+            supermarket_slug="jauserve",
+            store_region_key="13560-462",
+            external_id="avenida-1",
+            name="Product Avenida",
+            raw_current_price="12.00",
+            source_url="https://www.jauserve.com.br/avenida-1.html",
+        ),
+        RawOffer(
+            supermarket_slug="jauserve",
+            store_region_key="13560-190",
+            external_id="centro-stale",
+            name="Stale Centro Product",
+            raw_current_price="7.00",
+            source_url="https://www.jauserve.com.br/centro-stale.html",
+        ),
+    ]
+    await run_collection(
+        conn,
+        "jauserve",
+        settings=settings,
+        collector=JauServeStubCollector(settings, offers),
+    )
+
+    collector = JauServeStubCollector(settings, offers[:1])
+    collector.incomplete_regions.add("13560-462")
+
+    report = await run_collection(
+        conn, "jauserve", settings=settings, collector=collector
+    )
+
+    assert report.status == "partial"
+    assert report.items_found == 1
+    assert report.items_deactivated == 1
+
+    active = conn.execute(
+        "SELECT p.external_id FROM offers o JOIN products p ON p.id = o.product_id "
+        "WHERE o.is_active = 1"
+    ).fetchall()
+    assert {row["external_id"] for row in active} == {"centro-1", "avenida-1"}
+
+
 async def test_invalid_offer_marks_run_partial(
     conn: sqlite3.Connection,
     settings: Settings,

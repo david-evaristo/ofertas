@@ -82,9 +82,9 @@ def test_parse_tiles_maps_full_tile(tiles: list[dict[str, Any]]) -> None:
 
     assert offer.supermarket_slug == "jauserve"
     assert offer.store_region_key == REGION_KEY
-    assert offer.external_id == "7891234567890"
+    assert offer.external_id == "7891000315507"
     assert offer.sku_id == "SKU-1001"
-    assert offer.ean == "7891234567890"
+    assert offer.ean == "7891000315507"
     assert offer.name == "Sparkling Water 1.5L"
     assert offer.brand is None
     assert offer.unit is None
@@ -101,7 +101,7 @@ def test_parse_tiles_maps_full_tile(tiles: list[dict[str, Any]]) -> None:
         "FRETE GRATIS",
         "50% OFF",
     ]
-    assert offer.source_url == "https://www.jauserve.com.br/7891234567890.html"
+    assert offer.source_url == "https://www.jauserve.com.br/7891000315507.html"
 
 
 def test_parse_tiles_handles_missing_previous_price(
@@ -116,20 +116,31 @@ def test_parse_tiles_handles_missing_previous_price(
     assert bread.campaign_tags == ["Especial"]
 
 
-def test_parse_tiles_sets_ean_only_for_13_digit_pids(
+def test_parse_tiles_sets_ean_only_for_valid_gtin_pids(
     tiles: list[dict[str, Any]],
 ) -> None:
-    """Treat GTIN-length numeric pids as EANs and internal PLUs as non-EANs."""
+    """Validate GTIN check digits and normalize UPC-12 to EAN-13."""
     offers = parse_tiles(tiles)
     by_id = {offer.external_id: offer for offer in offers}
 
-    assert by_id["7891234567890"].ean == "7891234567890"
+    assert by_id["7891000315507"].ean == "7891000315507"
     assert by_id["2813"].ean is None
 
     upc_offers = parse_tiles(
         [{"pid": "736532813084", "name": "Jam 380g", "current_price": "19.90"}]
     )
-    assert upc_offers[0].ean == "736532813084"
+    assert upc_offers[0].ean == "0736532813084"
+    assert upc_offers[0].external_id == "736532813084"
+
+
+def test_parse_tiles_rejects_pids_with_invalid_check_digits() -> None:
+    """Keep the pid as external id but do not treat it as a valid EAN."""
+    offers = parse_tiles(
+        [{"pid": "7891234567890", "name": "Invalid barcode", "current_price": "9.90"}]
+    )
+
+    assert offers[0].external_id == "7891234567890"
+    assert offers[0].ean is None
 
 
 def test_parse_tiles_deduplicates_by_external_id(
@@ -139,7 +150,7 @@ def test_parse_tiles_deduplicates_by_external_id(
     offers = parse_tiles(tiles)
     ids = [offer.external_id for offer in offers]
 
-    assert ids.count("7891234567890") == 1
+    assert ids.count("7891000315507") == 1
 
 
 def test_parse_tiles_skips_incomplete_tiles(tiles: list[dict[str, Any]]) -> None:
@@ -156,7 +167,7 @@ def test_parse_tiles_filters_items_without_discount(
     """Drop tiles whose previous price is missing or not above the current one."""
     offers = parse_tiles(tiles, only_discounted=True)
 
-    assert {offer.external_id for offer in offers} == {"7891234567890", "2813"}
+    assert {offer.external_id for offer in offers} == {"7891000315507", "2813"}
 
 
 def test_parse_tiles_normalizes_into_valid_offer(
@@ -196,9 +207,40 @@ def test_collector_builds_store_and_category_urls() -> None:
     )
     assert collector.category_url(0) == (
         "https://www.jauserve.com.br/on/demandware.store/Sites-JauServe-Site/"
-        "pt_BR/Search-Show?cgid=Rotina&start=0&sz=16"
+        "pt_BR/Search-Show?cgid=Rotina&start=0&sz=200"
     )
     assert "start=16" in collector.category_url(16)
+    assert collector.fragment_url(0) == (
+        "https://www.jauserve.com.br/on/demandware.store/Sites-JauServe-Site/"
+        "pt_BR/Search-UpdateGrid?cgid=Rotina&pmin=0%2C01&start=0&sz=200"
+    )
+    assert "start=32" in collector.fragment_url(32)
+
+
+def test_collector_uses_configured_page_size() -> None:
+    """Honor the configured grid page size in every generated URL."""
+    collector = JauServeCollector(Settings(jauserve_page_size=100))
+
+    assert "sz=100" in collector.category_url(0)
+    assert "sz=100" in collector.fragment_url(0)
+    advanced = collector._advance_url(
+        "https://www.jauserve.com.br/on/demandware.store/Sites-JauServe-Site/"
+        "pt_BR/Search-UpdateGrid?cgid=Rotina&start=100&sz=100"
+    )
+    assert "start=200" in advanced
+
+
+def test_collector_forces_page_size_on_load_more_urls() -> None:
+    """Override the site's default page size when following load-more URLs."""
+    collector = JauServeCollector(Settings(_env_file=None))  # type: ignore[call-arg]
+
+    normalized = collector._normalize_page_size(
+        "https://www.jauserve.com.br/on/demandware.store/Sites-JauServe-Site/"
+        "pt_BR/Search-UpdateGrid?cgid=Rotina&start=200&sz=16"
+    )
+
+    assert "start=200" in normalized
+    assert "sz=200" in normalized
 
 
 def test_collector_resolves_and_validates_next_url() -> None:
@@ -258,13 +300,16 @@ async def test_load_robots_rejects_server_errors() -> None:
 async def test_select_store_validates_payload() -> None:
     """Accept a successful store selection and reject an unsuccessful one."""
     collector = JauServeCollector()
+    policy = RobotsPolicy("", collector.user_agent)
     success = FakeContext(FakeResponse(json_data={"data": "success"}))
-    await collector._select_store(success, "13560-190")  # type: ignore[arg-type]
+    await collector._select_store(  # type: ignore[arg-type]
+        success, "13560-190", policy
+    )
     assert success.request.url.endswith("postcode=13560-190")
 
     failure = FakeContext(FakeResponse(json_data={"data": "error"}))
     with pytest.raises(RegionNotConfiguredError):
-        await collector._select_store(failure, "13560-190")  # type: ignore[arg-type]
+        await collector._select_store(failure, "13560-190", policy)  # type: ignore[arg-type]
 
 
 def test_settings_split_store_postcodes() -> None:

@@ -25,12 +25,17 @@ from app.config import Settings
 from app.domain.exceptions import CollectorError
 from app.domain.schemas import RawExtraction, RawOffer
 from app.persistence.repositories import ScrapeExtractionRepository
+from app.processing.catalog_enrichment import (
+    enrich_offers_from_online_catalog,
+    load_online_catalog_metadata,
+)
 from app.processing.flyer_extractor import (
     BandExtractionSummary,
     CollectionTelemetry,
     FlyerVisionExtractor,
     GeminiFlyerExtractor,
     build_campaign_summary,
+    compute_enrichment_counts,
     extract_flyer_bands_with_cache,
     log_campaign_pdf_ready,
     log_campaign_start,
@@ -299,6 +304,25 @@ class JauServeFlyerCollector(SupermarketCollector):
             telemetry.expired_pdfs_removed = removed_pdfs
             if removed_pdfs:
                 logger.info("Removed %d expired flyer PDF(s) from cache", removed_pdfs)
+            if self._conn is not None and self._supermarket_id is not None and all_offers:
+                catalog = load_online_catalog_metadata(self._conn, self._supermarket_id)
+                enriched_offers = enrich_offers_from_online_catalog(all_offers, catalog)
+                matched, ean_added, image_added = compute_enrichment_counts(
+                    all_offers,
+                    enriched_offers,
+                )
+                telemetry.enriched_offers = matched
+                telemetry.enriched_ean = ean_added
+                telemetry.enriched_image_url = image_added
+                logger.info(
+                    "Enriched physical offers from online catalog: %d/%d matched "
+                    "(ean=%d, image_url=%d)",
+                    matched,
+                    len(all_offers),
+                    ean_added,
+                    image_added,
+                )
+                all_offers = enriched_offers
             self.telemetry = telemetry
             return all_offers
         finally:

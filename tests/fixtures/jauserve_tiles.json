@@ -1,9 +1,9 @@
 [
   {
-    "pid": "7891234567890",
+    "pid": "7891000315507",
     "item_id": "SKU-1001",
     "name": "Sparkling Water 1.5L",
-    "href": "/7891234567890.html",
+    "href": "/7891000315507.html",
     "image_url": "/dw/image/v2/example/1001.jpg",
     "current_price": "23.90",
     "previous_price": "29.90",
@@ -56,10 +56,10 @@
     "observation": null
   },
   {
-    "pid": "7891234567890",
+    "pid": "7891000315507",
     "item_id": "SKU-1001",
     "name": "Sparkling Water 1.5L",
-    "href": "/7891234567890.html",
+    "href": "/7891000315507.html",
     "image_url": "/dw/image/v2/example/1001.jpg",
     "current_price": "23.90",
     "previous_price": "29.90",
