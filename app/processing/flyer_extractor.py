@@ -103,6 +103,16 @@ class CollectionTelemetry:
     enriched_ean: int = 0
     enriched_image_url: int = 0
     expired_pdfs_removed: int = 0
+    physical_ean_coverage: float = 0.0
+    physical_image_coverage: float = 0.0
+    physical_brand_coverage: float = 0.0
+    image_source_online: int = 0
+    image_source_crop: int = 0
+    bbox_present: int = 0
+    bbox_rejected: int = 0
+    image_crop_added: int = 0
+    image_crop_skipped: int = 0
+    image_crop_rejected: int = 0
 
 
 def _format_size_mb(size_bytes: int) -> str:
@@ -547,6 +557,9 @@ class MergedFlyerItem:
     review_reason: str | None
     campaign_only_stores: tuple[str, ...] = ()
     is_online_only: bool = False
+    band_index: int = 0
+    band_clip: tuple[float, float, float, float] | None = None
+    item_index: int = 0
 
 
 def _round_price(value: float | None) -> Decimal | None:
@@ -637,7 +650,17 @@ def merge_band_extractions(
 
     # Track distinct regular prices seen per (normalized_name, normalized_unit) across bands.
     prices_by_product: dict[tuple[str, str], set[Decimal | None]] = {}
-    deduped: dict[tuple[str, str, Decimal | None], tuple[int, FlyerItemExtraction, list[str]]] = {}
+    deduped: dict[
+        tuple[str, str, Decimal | None],
+        tuple[
+            int,
+            int,
+            tuple[float, float, float, float] | None,
+            int,
+            FlyerItemExtraction,
+            list[str],
+        ],
+    ] = {}
     campaign_only_stores: list[str] = []
     is_online_only = any(ext.is_online_only for _, ext in band_results)
 
@@ -645,7 +668,7 @@ def merge_band_extractions(
         for store_code in _normalize_store_list(extraction.campaign_only_stores):
             if store_code not in campaign_only_stores:
                 campaign_only_stores.append(store_code)
-        for item in extraction.items:
+        for item_idx, item in enumerate(extraction.items):
             canonical_name = _ensure_brand_in_name(item.name, item.brand)
             norm_name = _normalize_key_part(canonical_name)
             norm_unit = _normalize_key_part(item.unit or "un") or "un"
@@ -696,18 +719,53 @@ def merge_band_extractions(
             composite_key = (norm_name, norm_unit, reg_price)
             existing = deduped.get(composite_key)
             if existing is None:
-                deduped[composite_key] = (band.page_number, normalized_item, reasons)
+                deduped[composite_key] = (
+                    band.page_number,
+                    band.band_index,
+                    band.clip,
+                    item_idx,
+                    normalized_item,
+                    reasons,
+                )
             else:
-                prev_page, prev_item, prev_reasons = existing
+                (
+                    prev_page,
+                    prev_band_idx,
+                    prev_clip,
+                    prev_item_idx,
+                    prev_item,
+                    prev_reasons,
+                ) = existing
                 for reason in reasons:
                     _append_reason(prev_reasons, reason)
                 if normalized_item.confidence > prev_item.confidence:
-                    deduped[composite_key] = (band.page_number, normalized_item, prev_reasons)
+                    deduped[composite_key] = (
+                        band.page_number,
+                        band.band_index,
+                        band.clip,
+                        item_idx,
+                        normalized_item,
+                        prev_reasons,
+                    )
                 else:
-                    deduped[composite_key] = (prev_page, prev_item, prev_reasons)
+                    deduped[composite_key] = (
+                        prev_page,
+                        prev_band_idx,
+                        prev_clip,
+                        prev_item_idx,
+                        prev_item,
+                        prev_reasons,
+                    )
 
     merged: list[MergedFlyerItem] = []
-    for (norm_name, norm_unit, _), (page_number, item, reasons) in deduped.items():
+    for (norm_name, norm_unit, _), (
+        page_number,
+        band_index,
+        band_clip,
+        item_index,
+        item,
+        reasons,
+    ) in deduped.items():
         distinct_prices = {
             price
             for price in prices_by_product.get((norm_name, norm_unit), set())
@@ -726,6 +784,9 @@ def merge_band_extractions(
                 review_reason="; ".join(reasons) if reasons else None,
                 campaign_only_stores=tuple(campaign_only_stores),
                 is_online_only=is_online_only,
+                band_index=band_index,
+                band_clip=band_clip,
+                item_index=item_index,
             )
         )
 
@@ -854,3 +915,50 @@ def compute_enrichment_counts(
         if added_image:
             image_added += 1
     return matched, ean_added, image_added
+
+
+def populate_physical_coverage_telemetry(
+    telemetry: CollectionTelemetry,
+    offers: Sequence[RawOffer],
+    *,
+    media_url_prefix: str = "/api/media",
+) -> None:
+    """Populate physical offer coverage and image source counters on telemetry."""
+    total = len(offers)
+    if total == 0:
+        telemetry.physical_ean_coverage = 0.0
+        telemetry.physical_image_coverage = 0.0
+        telemetry.physical_brand_coverage = 0.0
+        telemetry.image_source_online = 0
+        telemetry.image_source_crop = 0
+        return
+
+    prefix = media_url_prefix.rstrip("/") + "/"
+    ean_count = sum(1 for offer in offers if offer.ean)
+    image_count = sum(1 for offer in offers if offer.image_url)
+    brand_count = sum(1 for offer in offers if offer.brand and offer.brand.strip())
+    crop_count = sum(
+        1 for offer in offers if offer.image_url and offer.image_url.startswith(prefix)
+    )
+    online_count = image_count - crop_count
+
+    telemetry.physical_ean_coverage = round(ean_count / total, 4)
+    telemetry.physical_image_coverage = round(image_count / total, 4)
+    telemetry.physical_brand_coverage = round(brand_count / total, 4)
+    telemetry.image_source_online = online_count
+    telemetry.image_source_crop = crop_count
+
+
+def count_bbox_telemetry(
+    band_results: Sequence[tuple[PdfBand, FlyerBandExtraction]],
+) -> tuple[int, int]:
+    """Return `(bbox_present, bbox_rejected)` across extracted flyer bands."""
+    present = 0
+    rejected = 0
+    for _band, extraction in band_results:
+        for item in extraction.items:
+            if item.image_bbox is not None:
+                present += 1
+            elif getattr(item, "_bbox_rejected", False):
+                rejected += 1
+    return present, rejected

@@ -109,6 +109,16 @@ def _collect(
                 "matched_offers": telemetry.enriched_offers,
                 "ean_added": telemetry.enriched_ean,
                 "image_url_added": telemetry.enriched_image_url,
+                "physical_ean_coverage": telemetry.physical_ean_coverage,
+                "physical_image_coverage": telemetry.physical_image_coverage,
+                "physical_brand_coverage": telemetry.physical_brand_coverage,
+                "image_source_online": telemetry.image_source_online,
+                "image_source_crop": telemetry.image_source_crop,
+                "bbox_present": telemetry.bbox_present,
+                "bbox_rejected": telemetry.bbox_rejected,
+                "image_crop_added": telemetry.image_crop_added,
+                "image_crop_skipped": telemetry.image_crop_skipped,
+                "image_crop_rejected": telemetry.image_crop_rejected,
             }
         print(json.dumps(payload, default=str))
     else:

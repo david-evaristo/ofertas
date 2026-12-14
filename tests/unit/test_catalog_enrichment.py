@@ -2,6 +2,7 @@
 
 import sqlite3
 from collections.abc import Iterator
+from decimal import Decimal
 
 import pytest
 
@@ -379,3 +380,124 @@ def test_is_ean_expected_distinguishes_branded_kg_from_unbranded_bulk() -> None:
         is False
     )
     assert is_ean_expected("Panettone frutas ou gotas", brand="Casa Suica", unit="400g") is False
+
+
+def test_recover_brand_from_known_brands_rules() -> None:
+    """Recover brands only on unique whole-word matches and prefer longest match."""
+    from app.processing.catalog_enrichment import (
+        recover_brand_from_known_brands,
+        recover_missing_brands,
+    )
+
+    known = ["Vigor", "Max", "Max Titanium", "Danone", "3 Coracoes", "Nutrata"]
+
+    assert recover_brand_from_known_brands("Iogurte Grego Vigor 90g", known) == "Vigor"
+    assert (
+        recover_brand_from_known_brands("Cafe Tradicional 3 Coracoes 500g", known)
+        == "3 Coracoes"
+    )
+    # Whole-word check: "Max" must not match inside "Maximo".
+    assert recover_brand_from_known_brands("Desinfetante Maximo 2L", known) is None
+    # Longest match preferred over subsumed prefix.
+    assert recover_brand_from_known_brands("Creatina Max Titanium 300g", known) == "Max Titanium"
+    # Ambiguous when two independent brands match.
+    assert recover_brand_from_known_brands("Iogurte Vigor ou Danone 170g", known) is None
+
+    offers = [
+        RawOffer(
+            supermarket_slug="jauserve",
+            channel="physical",
+            name="Barra Proteica Nutrata 70g",
+            brand=None,
+            unit="un",
+            raw_current_price=Decimal("7.99"),
+            source_url="https://example.com/flyer.pdf",
+        ),
+        RawOffer(
+            supermarket_slug="jauserve",
+            channel="physical",
+            name="Iogurte Grego Vigor 90g",
+            brand="ExistingBrand",
+            unit="un",
+            raw_current_price=Decimal("2.99"),
+            source_url="https://example.com/flyer.pdf",
+        ),
+    ]
+    updated, count = recover_missing_brands(offers, known)
+    assert count == 1
+    assert updated[0].brand == "Nutrata"
+    assert updated[1].brand == "ExistingBrand"
+
+
+def test_equivalent_guard_tokens_zero_alcool_vs_zero() -> None:
+    """Canonicalize `{zero, alcool}` to `{zero}` without merging distinct claims."""
+    index = build_catalog_index(
+        [
+            CatalogMetadata(
+                name="Cerveja Imperio Ultra Zero Lata 269ml",
+                brand="Imperio",
+                dedup_key="cerveja-imperio-ultra-zero-269ml",
+                ean="7898738661227",
+                image_url="https://cdn.example.com/imperio-zero.jpg",
+                supermarket_id=1,
+                supermarket_slug="jauserve",
+            ),
+            CatalogMetadata(
+                name="Refrigerante Guarana Antarctica Sem Acucar Lata 350ml",
+                brand="Antarctica",
+                dedup_key="guarana-sem-acucar-350ml",
+                ean="7891991010856",
+                image_url="https://cdn.example.com/guarana-sem-acucar.jpg",
+                supermarket_id=1,
+                supermarket_slug="jauserve",
+            ),
+            CatalogMetadata(
+                name="Margarina Qualy Cremosa Com Sal Pote 500g",
+                brand="Qualy",
+                dedup_key="margarina-qualy-com-sal-500g",
+                ean="7891515435110",
+                image_url="https://cdn.example.com/qualy-com-sal.jpg",
+                supermarket_id=1,
+                supermarket_slug="jauserve",
+            ),
+            CatalogMetadata(
+                name="Margarina Qualy Cremosa Sem Sal Pote 500g",
+                brand="Qualy",
+                dedup_key="margarina-qualy-sem-sal-500g",
+                ean="7891515435127",
+                image_url="https://cdn.example.com/qualy-sem-sal.jpg",
+                supermarket_id=1,
+                supermarket_slug="jauserve",
+            ),
+        ]
+    )
+
+    beer = resolve_catalog_match(
+        name="Cerveja Imperio Ultra Zero Alcool Lata 269ml",
+        brand="Imperio",
+        unit="un",
+        supermarket_slug="jauserve",
+        index=index,
+    )
+    assert beer is not None
+    assert beer.ean == "7898738661227"
+
+    # Keep "sem acucar" and "zero" separate.
+    soda = resolve_catalog_match(
+        name="Refrigerante Guarana Antarctica Zero Lata 350ml",
+        brand="Antarctica",
+        unit="un",
+        supermarket_slug="jauserve",
+        index=index,
+    )
+    assert soda is None
+
+    # Keep "sem sal" and "com sal" ambiguous when flyer omits salt variant.
+    butter = resolve_catalog_match(
+        name="Margarina Qualy Cremosa Pote 500g",
+        brand="Qualy",
+        unit="un",
+        supermarket_slug="jauserve",
+        index=index,
+    )
+    assert butter is None

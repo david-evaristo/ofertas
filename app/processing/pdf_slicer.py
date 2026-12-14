@@ -31,6 +31,7 @@ class PdfBand:
     width: int
     height: int
     mime_type: str = "image/jpeg"
+    clip: tuple[float, float, float, float] | None = None
 
 
 def _open_pdf(pdf_source: bytes | Path) -> pymupdf.Document:
@@ -133,6 +134,7 @@ def slice_pdf_to_bands(
                         width=pixmap.width,
                         height=pixmap.height,
                         mime_type=mime_type,
+                        clip=(0.0, y0, width, y1),
                     )
                 )
         return bands

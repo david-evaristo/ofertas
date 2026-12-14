@@ -374,3 +374,176 @@ async def test_jauserve_physical_respects_robots_txt(tmp_path: Path) -> None:
         )
         with pytest.raises(RobotsDisallowedError):
             await collector.collect()
+
+
+async def test_jauserve_physical_crop_pipeline_preserves_online_image_and_idempotency(
+    conn: sqlite3.Connection,
+    tmp_path: Path,
+) -> None:
+    """Crop flyer photos only when enabled, never overwrite online images, and keep hash stable."""
+    from app.persistence.repositories import ScrapeRunRepository
+
+    sm_id = SupermarketRepository(conn).upsert(
+        "jauserve", "Jau Serve", "https://www.jauserve.com.br", "Sao Carlos"
+    )
+    online_store_id = StoreRepository(conn).upsert(
+        sm_id, "13560-190", "Jau Serve (13560-190)", "Sao Carlos"
+    )
+    online_run = ScrapeRunRepository(conn).start(sm_id, online_store_id)
+    ingest_raw_offers(
+        conn,
+        [
+            RawOffer(
+                supermarket_slug="jauserve",
+                store_region_key="13560-190",
+                external_id="online-arroz-1",
+                ean="7891000315507",
+                name="Arroz 7 Povos Tipo 1 5kg",
+                brand="7 Povos",
+                unit="pacote",
+                image_url="https://cdn.example.com/arroz-7-povos.jpg",
+                raw_current_price="22.90",
+                source_url="https://www.jauserve.com.br/online-arroz-1.html",
+            )
+        ],
+        supermarket_slug="jauserve",
+        store_region_key="13560-190",
+        supermarket_id=sm_id,
+        store_id=online_store_id,
+        run_id=online_run,
+    )
+    conn.commit()
+
+    class CropVisionExtractor:
+        model_name = "gemini-2.5-flash"
+        prompt_version = "jauserve-v1"
+        parser_version = "v1"
+
+        async def extract_band(
+            self,
+            band: PdfBand,
+            *,
+            campaign_title: str | None = None,
+        ) -> FlyerBandExtraction:
+            if band.band_index == 0:
+                return FlyerBandExtraction(
+                    pdf_valid_from="2026-12-11",
+                    pdf_valid_until="2099-12-31",
+                    items=[
+                        FlyerItemExtraction(
+                            name="Arroz 7 Povos Tipo 1 5kg",
+                            brand="7 Povos",
+                            unit="pacote",
+                            category="Mercearia",
+                            regular_price=18.90,
+                            image_bbox=[100, 100, 450, 600],
+                        ),
+                        FlyerItemExtraction(
+                            name="Bolo de Churros Jauserve 300g",
+                            brand=None,
+                            unit="un",
+                            category="Padaria",
+                            regular_price=14.90,
+                            image_bbox=[500, 100, 880, 600],
+                        ),
+                    ],
+                )
+            return FlyerBandExtraction()
+
+    pdf_bytes = _make_pdf_bytes()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if url.endswith("/robots.txt"):
+            return httpx.Response(200, text="User-agent: *\nAllow: /\n")
+        if url == PDF_URL:
+            return httpx.Response(200, content=pdf_bytes)
+        return httpx.Response(200, text=LISTING_HTML)
+
+    # First, with flag disabled (default): no crop files created.
+    disabled_settings = Settings(  # type: ignore[call-arg]
+        _env_file=None,
+        flyer_storage_dir=tmp_path / "flyers",
+        flyer_media_dir=tmp_path / "media",
+        jauserve_flyer_crops_enabled=False,
+    )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        report_disabled = await run_collection(
+            conn,
+            "jauserve-physical",
+            settings=disabled_settings,
+            collector=JauServeFlyerCollector(
+                disabled_settings,
+                http_client=http_client,
+                vision_extractor=CropVisionExtractor(),
+            ),
+        )
+    assert report_disabled.telemetry is not None
+    assert report_disabled.telemetry.image_crop_added == 0
+    assert report_disabled.telemetry.image_source_online == 1
+    assert report_disabled.telemetry.image_source_crop == 0
+
+    # Enable crops: only the unenriched product gets a crop; online image is preserved.
+    enabled_settings = Settings(  # type: ignore[call-arg]
+        _env_file=None,
+        flyer_storage_dir=tmp_path / "flyers",
+        flyer_media_dir=tmp_path / "media",
+        jauserve_flyer_crops_enabled=True,
+    )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        report_first = await run_collection(
+            conn,
+            "jauserve-physical",
+            settings=enabled_settings,
+            collector=JauServeFlyerCollector(
+                enabled_settings,
+                http_client=http_client,
+                vision_extractor=CropVisionExtractor(),
+            ),
+        )
+    assert report_first.telemetry is not None
+    assert report_first.telemetry.image_crop_added == 1
+    assert report_first.telemetry.image_crop_skipped == 1
+    assert report_first.telemetry.image_source_online == 1
+    assert report_first.telemetry.image_source_crop == 1
+
+    arroz_row = conn.execute(
+        "SELECT image_url FROM products WHERE dedup_key = ?",
+        (make_dedup_key("Arroz 7 Povos Tipo 1 5kg", "7 Povos", "pacote"),),
+    ).fetchone()
+    bolo_row = conn.execute(
+        "SELECT image_url FROM products WHERE dedup_key = ?",
+        (make_dedup_key("Bolo de Churros Jauserve 300g", None, "un"),),
+    ).fetchone()
+    assert arroz_row["image_url"] == "https://cdn.example.com/arroz-7-povos.jpg"
+    assert bolo_row["image_url"] is not None
+    assert str(bolo_row["image_url"]).startswith("/api/media/jauserve/")
+
+    hashes_before = [
+        row["content_hash"]
+        for row in conn.execute(
+            "SELECT content_hash FROM offers WHERE channel = 'physical' ORDER BY id"
+        ).fetchall()
+    ]
+
+    # Second run: 0 new offers and content_hash unchanged.
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        report_second = await run_collection(
+            conn,
+            "jauserve-physical",
+            settings=enabled_settings,
+            collector=JauServeFlyerCollector(
+                enabled_settings,
+                http_client=http_client,
+                vision_extractor=CropVisionExtractor(),
+            ),
+        )
+    assert report_second.items_new == 0
+    hashes_after = [
+        row["content_hash"]
+        for row in conn.execute(
+            "SELECT content_hash FROM offers WHERE channel = 'physical' ORDER BY id"
+        ).fetchall()
+    ]
+    assert len(hashes_after) == 2
+    assert hashes_after == hashes_before

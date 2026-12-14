@@ -57,6 +57,11 @@ def test_cli_collect_json_writes_log_file_and_enriched_summary(
         enriched_offers=5,
         enriched_ean=3,
         enriched_image_url=5,
+        physical_ean_coverage=0.25,
+        physical_image_coverage=0.5,
+        physical_brand_coverage=0.75,
+        image_source_online=3,
+        image_source_crop=2,
     )
     fake_report = IngestionReport(
         supermarket_slug="savegnago",
@@ -93,6 +98,11 @@ def test_cli_collect_json_writes_log_file_and_enriched_summary(
     assert payload["club_offers_count"] == 3
     assert payload["elapsed_seconds"] == 4.12
     assert payload["enrichment"]["matched_offers"] == 5
+    assert payload["enrichment"]["physical_ean_coverage"] == 0.25
+    assert payload["enrichment"]["physical_image_coverage"] == 0.5
+    assert payload["enrichment"]["physical_brand_coverage"] == 0.75
+    assert payload["enrichment"]["image_source_online"] == 3
+    assert payload["enrichment"]["image_source_crop"] == 2
     assert len(payload["campaigns"]) == 1
     assert payload["campaigns"][0]["campaign_key"] == "weekly-1"
 
