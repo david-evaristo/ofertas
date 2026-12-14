@@ -128,6 +128,12 @@ class JauServeCollector(SupermarketCollector):
                     for offer in offers:
                         key = f"{postcode}|{offer.external_id or offer.name}"
                         collected.setdefault(key, offer)
+                logger.info(
+                    "Collection finished for %s: postcodes=%s offers=%d",
+                    self.slug,
+                    ",".join(postcodes),
+                    len(collected),
+                )
                 return list(collected.values())
             finally:
                 await browser.close()
@@ -193,14 +199,19 @@ class JauServeCollector(SupermarketCollector):
         collected: dict[str, RawOffer] = {}
         url = self.category_url()
         visited: set[str] = set()
+        seen_pids: set[str] = set()
         max_pages = self.settings.jauserve_max_pages
         started = asyncio.get_running_loop().time()
+        pages_visited = 0
+        tiles_raw = 0
+        stop_reason = "unknown"
 
         for page_number in range(1, max_pages + 1):
             page_started = asyncio.get_running_loop().time()
             self.ensure_same_site(url)
             policy.ensure_allowed(url)
             if url in visited:
+                stop_reason = "repeated_url"
                 logger.warning("Stopping pagination at repeated URL %s", url)
                 break
             visited.add(url)
@@ -220,10 +231,17 @@ class JauServeCollector(SupermarketCollector):
                 )
             except Exception as exc:  # noqa: BLE001 - report the failing page uniformly
                 raise CollectorError(f"Failed to load {url!r}: {exc}") from exc
+            pages_visited += 1
 
             data = await self._extract_page(page)
             tiles = data.get("tiles") or []
             total = data.get("total")
+            offers_before = len(collected)
+            tiles_raw += len(tiles)
+            for tile in tiles:
+                pid = tile.get("pid")
+                if isinstance(pid, str) and pid:
+                    seen_pids.add(pid)
             offers = parse_tiles(
                 tiles,
                 store_region_key=postcode,
@@ -233,20 +251,27 @@ class JauServeCollector(SupermarketCollector):
             for offer in offers:
                 key = offer.external_id or offer.name
                 collected.setdefault(key, offer)
+            new_items = len(collected) - offers_before
 
             logger.info(
-                "Page %d/%d yielded %d tiles; %d unique offers so far (%s total, %.2fs)",
+                "Page %d/%d for postcode %s: tiles_raw=%d tiles_unique=%d "
+                "new=%d total_offers=%d expected=%s (%.2fs)",
                 page_number,
                 max_pages,
+                postcode,
                 len(tiles),
+                len(seen_pids),
+                new_items,
                 len(collected),
                 "unknown" if total is None else total,
                 asyncio.get_running_loop().time() - page_started,
             )
 
             if not tiles:
+                stop_reason = "empty_page"
                 break
             if isinstance(total, int) and len(collected) >= total:
+                stop_reason = "total_reached"
                 break
 
             next_url = data.get("next_url")
@@ -255,17 +280,26 @@ class JauServeCollector(SupermarketCollector):
             elif isinstance(total, int) and len(collected) < total:
                 resolved = self._advance_url(url)
             else:
+                stop_reason = "no_next_url"
                 break
 
             if resolved in visited:
+                stop_reason = "repeated_url"
                 break
             url = resolved
             await self._delay()
+        else:
+            stop_reason = "max_pages"
 
         logger.info(
-            "Finished Jau Serve postcode %s: %d unique offers in %.2fs",
+            "Finished Jau Serve postcode %s: offers=%d pages_visited=%d "
+            "tiles_raw=%d tiles_unique=%d stop_reason=%s elapsed=%.2fs",
             postcode,
             len(collected),
+            pages_visited,
+            tiles_raw,
+            len(seen_pids),
+            stop_reason,
             asyncio.get_running_loop().time() - started,
         )
         return list(collected.values())
