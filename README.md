@@ -394,6 +394,20 @@ uv run python -m app.tui.e2e
 O script cria um SQLite temporário, inicia API e Vite em portas livres, percorre
 `/comparar`, aplica filtros, pagina e abre o detalhe do produto.
 
+### Exposição externa (Cloudflare Tunnel)
+
+- O Vite só aceita requisições cujo `Host` esteja em `allowedHosts`. O host Tailscale
+  `ofertas.tailbde255.ts.net` é o padrão; adicione o hostname público em
+  `VITE_ALLOWED_HOSTS` (lista separada por vírgula) em `frontend/.env` ou no ambiente,
+  por exemplo `ofertas.example.com` ou `.trycloudflare.com`.
+- O Cloudflare Tunnel preserva o `Host` original; sem essa configuração o Vite responde
+  `403 Blocked request. This host (...) is not allowed.`.
+- Aponte o `cloudflared` para `http://127.0.0.1:5173` (dev) ou
+  `http://127.0.0.1:4173` (preview) na mesma máquina do Vite, já que ele escuta apenas
+  em loopback. O proxy `/api` do Vite encaminha as chamadas para a API em `8000`.
+- Se o frontend chamar a API por outra origem (sem o proxy `/api`), inclua a origem
+  pública em `API_CORS_ORIGINS`.
+
 ---
 
 ## 🗄️ Modelo de dados
